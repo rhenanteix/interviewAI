@@ -1,0 +1,126 @@
+# InterviewIA — Compose de produção.
+#
+# Uso (ver o passo a passo em docs/DEPLOY.md):
+#   cp .env.example .env   # e preencha os segredos
+#   docker compose -f docker-compose.prod.yml up -d --build
+#   docker compose -f docker-compose.prod.yml run --rm migrate
+#   curl http://localhost/health
+#
+# Regras deste arquivo:
+# - Nenhum segredo aqui: senhas e chaves vêm do arquivo `.env` (nunca
+#   commitado) ou do ambiente do shell. `${VAR:?mensagem}` falha cedo com
+#   mensagem clara quando uma variável obrigatória está ausente.
+# - A API não é publicada na internet: só o nginx (`web`) escuta na porta
+#   pública. A porta da API fica restrita a 127.0.0.1, para depuração local.
+# - Não edite o docker-compose.yml de dev; este arquivo é o de produção.
+# - `docker compose -f docker-compose.prod.yml config` valida o arquivo
+#   (exige .env com JWT_SECRET e POSTGRES_PASSWORD definidos).
+
+x-api-build: &api-build
+  context: .
+  dockerfile: apps/api/Dockerfile
+
+services:
+  api:
+    build: *api-build
+    image: interviewia-api:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    env_file:
+      - path: .env
+    environment:
+      NODE_ENV: production
+      API_PORT: ${API_PORT:-3001}
+      # Falha cedo se JWT_SECRET ou POSTGRES_PASSWORD não estiverem no .env.
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET não definida — crie o arquivo .env a partir de .env.example}
+      DATABASE_URL: postgres://${POSTGRES_USER:-interviewia}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD não definida — crie o arquivo .env a partir de .env.example}@postgres:5432/${POSTGRES_DB:-interviewia}
+    ports:
+      - "127.0.0.1:${API_PORT:-3001}:${API_PORT:-3001}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      # Readiness: /ready só responde 200 com JWT_SECRET válido (>= 32 chars).
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:${API_PORT:-3001}/ready"]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 5
+    volumes:
+      # Persistência JSON local só é usada se DATABASE_URL falhar; em produção
+      # o storage é o Postgres. Mantido para o demo nunca quebrar.
+      - interviewia_data:/app/data
+
+  # One-shot: aplica as migrations (apps/api/drizzle/*.sql). Rode a cada deploy:
+  #   docker compose -f docker-compose.prod.yml run --rm migrate
+  # As migrations são idempotentes — rodar duas vezes não duplica nada.
+  migrate:
+    profiles: ["tools"]
+    build: *api-build
+    image: interviewia-api:${IMAGE_TAG:-latest}
+    env_file:
+      - path: .env
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-interviewia}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD não definida — crie o arquivo .env a partir de .env.example}@postgres:5432/${POSTGRES_DB:-interviewia}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["node", "apps/api/dist/db/migrate.js"]
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        # Origem pública da API embutida no bundle. Vazio = o web usa
+        # http://<host>:3001 (veja docs/DEPLOY.md, seção de domínio próprio).
+        VITE_API_URL: ${VITE_API_URL:-}
+    image: interviewia-web:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-80}:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-interviewia}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD não definida — crie o arquivo .env a partir de .env.example}
+      POSTGRES_DB: ${POSTGRES_DB:-interviewia}
+    volumes:
+      - interviewia_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-interviewia} -d $${POSTGRES_DB:-interviewia}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - interviewia_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  interviewia_pgdata:
+    name: interviewia_pgdata
+  interviewia_redisdata:
+    name: interviewia_redisdata
+  interviewia_data:
+    name: interviewia_data
