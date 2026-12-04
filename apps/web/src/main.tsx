@@ -8,7 +8,7 @@ import { HistoryView } from './history';
 import { ProfilesView } from './profiles';
 import { getCapabilities, isDemoCapabilities, TARGET_LANG_KEY } from './platform';
 
-type Event = { type: string; text?: string; state?: string; latency_ms?: number; code?: string; demo?: boolean };
+type Event = { type: string; text?: string; state?: string; latency_ms?: number; code?: string; demo?: boolean; sources?: Array<{ kind?: string; label?: string; quote?: string }>; coverage?: string; verified?: boolean; caution?: string };
 type Entry = { at: string; heard: string; translation: string; answer: string };
 const KEY = 'copilot-local-history';
 const TARGETS = ['pt-BR', 'en', 'es'] as const;
@@ -38,6 +38,10 @@ function App() {
   const [view, setView] = useState('streaming');
   const [demo, setDemo] = useState(true);
   const [speech, setSpeech] = useState(false);
+  // Etapa 4 — fontes da última sugestão e nível de cautela da sessão.
+  const [answerSources, setAnswerSources] = useState<Array<{ quote?: string; label?: string }>>([]);
+  const [answerVerified, setAnswerVerified] = useState<boolean | null>(null);
+  const [caution, setCaution] = useState<'strict' | 'balanced' | 'loose'>('strict');
 
   // Selo de modo demo: consulta as capacidades do backend (sem chave
   // Anthropic/Deepgram, llm/stt voltam 'mock'). O evento de status do
@@ -77,6 +81,7 @@ function App() {
             source: 'mic',
             context: localStorage.getItem('copilot-context') || '',
             target_lang: target,
+            caution,
           }),
         );
       s.onmessage = (e) => {
@@ -90,6 +95,8 @@ function App() {
         if (d.type === 'answer') {
           setAnswer(d.text || '');
           setLatency(d.latency_ms ?? null);
+          setAnswerSources(Array.isArray(d.sources) ? d.sources : []);
+          setAnswerVerified(typeof d.verified === 'boolean' ? d.verified : null);
         }
         if (d.type === 'error') setState(`Erro: ${d.code}`);
       };
@@ -283,6 +290,18 @@ function App() {
                     </select>
                   </div>
                   <div>
+                    <label>Cautela da resposta</label>
+                    <select
+                      value={caution}
+                      disabled={state === 'listening'}
+                      onChange={(e) => setCaution(e.target.value as 'strict' | 'balanced' | 'loose')}
+                    >
+                      <option value="strict">Estrita (padrão seguro)</option>
+                      <option value="balanced">Equilibrada</option>
+                      <option value="loose">Solta</option>
+                    </select>
+                  </div>
+                  <div>
                     <label>Idioma de destino</label>
                     <select
                       value={target}
@@ -321,6 +340,15 @@ function App() {
                     <span className="eyebrow">03 / ASSISTENTE</span>
                     <h2>Sugestão de resposta</h2>
                     <div className="content">{answer || <span className="muted">Inicie uma sessão e envie uma frase.</span>}</div>
+                    {answer && (
+                      <p>
+                        {answerVerified === false
+                          ? 'Não verificado no perfil — nenhuma fonte do contexto cobre esta pergunta.'
+                          : answerSources.length > 0
+                            ? `Fonte: ${answerSources.map((s) => s.quote || s.label).join(' ')}`
+                            : ''}
+                      </p>
+                    )}
                     <footer>
                       {latency !== null && <span>Processamento: {latency} ms</span>}
                       <button className="secondary" disabled={!answer} onClick={() => navigator.clipboard.writeText(answer)}>

@@ -17,7 +17,33 @@ import type {
   TranslationProvider,
 } from '@interviewia/providers';
 import { readFile } from 'node:fs/promises';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createConsentRecord } from './lgpd.js';
+
+// Gate de consentimento (Etapa 2 do piloto): POST /v1/session e a conexão
+// WS exigem aceite válido de captura de áudio. Os testes deste arquivo
+// concedem o aceite para o usuário de teste, num sidecar temporário —
+// sem tocar no consent.json do repo.
+delete process.env.DATABASE_URL;
+const consentDir = mkdtempSync(join(tmpdir(), 'interviewia-stream-consent-'));
+process.env.CONSENT_DATA_FILE = join(consentDir, 'consent.json');
+// Etapa 5 — /v1/session valida limites de plano (billing): o Store e o
+// sidecar de billing também vão para um diretório temporário, para os
+// testes não lerem nem escreverem ./data/ do repo.
+const dataDir = mkdtempSync(join(tmpdir(), 'interviewia-stream-data-'));
+process.env.DATA_FILE = join(dataDir, 'local.json');
+process.env.BILLING_DATA_FILE = join(dataDir, 'billing.json');
+
+beforeAll(async () => {
+  await createConsentRecord('test-user-stream', {});
+});
+
+afterAll(() => {
+  rmSync(consentDir, { recursive: true, force: true });
+  rmSync(dataDir, { recursive: true, force: true });
+});
 
 const FIXTURE_PATH = join(__dirname, '..', '..', '..', 'packages', 'providers', 'fixtures', 'test-audio.wav');
 
@@ -482,7 +508,13 @@ describe('WebSocket /v1/stream — evento answer (providers mockados)', () => {
     expect(answer?.latency_ms).toBeGreaterThanOrEqual(0);
     expect(answer?.speaker).toBe(1);
     // A sugestão usa o texto original e o contexto enviado no configure.
-    expect(mockLlmAnswer).toHaveBeenCalledWith('olá mundo', 'CV: Node.js há 5 anos');
+    expect(mockLlmAnswer).toHaveBeenCalledWith('olá mundo', 'CV: Node.js há 5 anos', { caution: 'strict' });
+    // Etapa 4 — 'olá mundo' não tem cobertura no CV: sem fonte, a
+    // resposta sai marcada como não verificada, em cautela strict.
+    expect(answer?.coverage).toBe('none');
+    expect(answer?.verified).toBe(false);
+    expect(answer?.sources).toEqual([]);
+    expect(answer?.caution).toBe('strict');
     ws.close();
   });
 

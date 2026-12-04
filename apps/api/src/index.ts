@@ -11,6 +11,7 @@ import {registerAudioStream} from './audio-stream.js';
 import {registerStream} from './stream.js';
 import { input } from '@interviewia/shared';
 import { MockLlm,processTurn } from './pipeline.js';
+import { parseCaution, type CautionLevel, DEFAULT_CAUTION } from './pipeline.js';
 import { AnthropicProvider } from './provider.js';
 import { describeProviders } from '@interviewia/providers';
 
@@ -72,19 +73,20 @@ app.post('/v1/ws-ticket',async(request,reply)=>{
 app.get('/v1/realtime',{websocket:true},(socket,request)=>{
  const ticket=(request.query as {ticket?:string}).ticket;
  if(!ticket||!tickets.has(ticket)||tickets.get(ticket)!.expires<Date.now()){socket.close(1008,'Invalid or expired ticket');return}
- tickets.delete(ticket);let active=false;let mode:'assist'|'translate'='assist';let paused=false;let revision=0;let context='';let targetLang='pt-BR';let previousText='';
+ tickets.delete(ticket);let active=false;let mode:'assist'|'translate'='assist';let paused=false;let revision=0;let context='';let targetLang='pt-BR';let previousText='';let caution:CautionLevel=DEFAULT_CAUTION;
  const send=(data:Record<string,unknown>)=>{if(socket.readyState===1)socket.send(JSON.stringify(data))};
  socket.on('message',async(raw,isBinary)=>{
   if(isBinary){send({type:'error',code:'AUDIO_NOT_CONFIGURED',action:'Configure um provedor STT para transcrição real.'});return}
   let msg;try{msg=input.parse(JSON.parse(raw.toString()))}catch{send({type:'error',code:'INVALID_MESSAGE'});return}
-  if(msg.type==='start'){active=true;mode=msg.mode;context=msg.context||'';targetLang=msg.target_lang||'pt-BR';send({type:'session',id:randomUUID(),mode,source:msg.source});send({type:'status',state:'listening',demo});return}
+  // Etapa 4 — cautela da sessão (padrão strict); vale para `regenerate` e `text`.
+  if(msg.type==='start'){active=true;mode=msg.mode;context=msg.context||'';targetLang=msg.target_lang||'pt-BR';caution=parseCaution(msg.caution);send({type:'session',id:randomUUID(),mode,source:msg.source});send({type:'status',state:'listening',demo});return}
   if(msg.type==='stop'){revision++;active=false;send({type:'done'});return}
-  if(msg.type==='control'){if(msg.action==='regenerate'&&previousText){const result=await processTurn(previousText,targetLang,context,llm,mode);if(result.answer)send({type:'answer',text:result.answer,latency_ms:result.latency_ms,sources:[],demo});return}paused=msg.action==='pause'?true:msg.action==='resume'?false:paused;send({type:'status',state:paused?'paused':'listening'});return}
+  if(msg.type==='control'){if(msg.action==='regenerate'&&previousText){const result=await processTurn(previousText,targetLang,context,llm,mode,{caution});if(result.answer)send({type:'answer',text:result.answer,latency_ms:result.latency_ms,sources:result.sources,coverage:result.coverage,verified:result.verified,caution:result.caution,demo});return}paused=msg.action==='pause'?true:msg.action==='resume'?false:paused;send({type:'status',state:paused?'paused':'listening'});return}
   if(msg.type==='text'){
    if(!active||paused){send({type:'error',code:'SESSION_INACTIVE'});return}
    previousText=msg.text;const current=++revision;send({type:'heard',text:msg.text,lang:msg.lang||'auto',speaker:'interlocutor'});
-   try{const result=await processTurn(msg.text,targetLang,context,llm,mode);if(current!==revision)return;
-    send({type:'translation',text:result.translation,final:true,demo});if(result.answer)send({type:'answer',text:result.answer,latency_ms:result.latency_ms,sources:[],demo});
+   try{const result=await processTurn(msg.text,targetLang,context,llm,mode,{caution});if(current!==revision)return;
+    send({type:'translation',text:result.translation,final:true,demo});if(result.answer)send({type:'answer',text:result.answer,latency_ms:result.latency_ms,sources:result.sources,coverage:result.coverage,verified:result.verified,caution:result.caution,demo});
    }catch{send({type:'error',code:'PIPELINE_FAILED'})}
   }
  });

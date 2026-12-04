@@ -1,4 +1,5 @@
 import { captureStart, captureStop } from '@interviewia/shared';
+import { checkAudioConsent } from './consent.js';
 
 const capturas = new Map<number, { tabId: number }>();
 
@@ -15,6 +16,14 @@ function erro(texto: string): void {
 async function iniciarCaptura(tabId: number): Promise<void> {
   if (capturas.has(tabId)) {
     status('Captura já está ativa nesta aba.');
+    return;
+  }
+  // Gate de consentimento (Etapa 2 do piloto): confirma na API antes de
+  // qualquer tabCapture — o painel já verifica, mas o background é o
+  // ponto real da captura e não confia só nele.
+  const confirmed = await checkAudioConsent();
+  if (!confirmed.ok) {
+    erro(confirmed.message);
     return;
   }
   let streamId: string;

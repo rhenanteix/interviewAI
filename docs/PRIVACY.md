@@ -18,7 +18,11 @@
   consentimento explícito do usuário (primeiro uso, na extensão e no
   console web). O aceite é registrado com timestamp, escopo
   (`audio_capture`) e versão desta política
-  (`POST /api/v1/consent/audio`).
+  (`POST /api/v1/consent/audio`) e é **verificado pela API** antes de
+  criar sessão de streaming, emitir ticket de áudio e aceitar conexões
+  WebSocket — sem aceite válido, nada captura (403 `CONSENT_REQUIRED` /
+  fechamento 1008). A revogação (`POST /api/v1/consent/:id/revoke`)
+  encerra a sessão ativa em até ~10 s (`CONSENT_REVOKED`).
 - **Sem envio a terceiros sem consentimento.** Sem chaves de provedor
   configuradas, o sistema roda em modo demo local e nada sai da máquina.
   Com `DEEPGRAM_API_KEY`/`ANTHROPIC_API_KEY`, áudio e texto vão apenas
@@ -92,10 +96,20 @@ exclusão é iniciada pelo usuário.
 | pro | 100 | 600 | 50 | 5 | R$ 49/mês |
 | teams | 1000 | 5000 | 500 | 25 | R$ 149/mês |
 
-Os limites são verificados em `POST /api/v1/billing/usage/check`
-(402 `PLAN_LIMIT_EXCEEDED` quando estourados) e o uso atual em
-`GET /api/v1/billing/usage`. Sem `STRIPE_SECRET_KEY`, o checkout roda
-em modo mock e nenhuma cobrança real acontece.
+Os limites são **aplicados** pela API, não só consultados: sessões/mês
+são validadas antes de `POST /api/v1/sessions` e `POST /v1/session`;
+minutos de áudio/mês, antes de `POST /v1/audio-ticket` e na aceitação
+das conexões WebSocket (`/v1/stream`, `/v1/audio-stream`); documentos,
+antes do upload. Sem saldo, a API responde 402 `PLAN_LIMIT_EXCEEDED`
+(com `plan`, `kind`, `limit` e `used`). O uso atual está em
+`GET /api/v1/billing/usage` e `GET /api/v1/usage` (números reais, não
+mais zerados). Os minutos de áudio são medidos dos bytes de áudio de
+fato recebidos na sessão (PCM16 mono 16 kHz; minuto iniciado conta
+como consumido) e registrados no fechamento da sessão — sem áudio,
+nada é registrado. Só a assinatura `active`/`trialing` vale como plano
+pago; `pending`, `past_due` e `canceled` voltam ao free. Sem
+`STRIPE_SECRET_KEY`, o checkout roda em modo mock e nenhuma cobrança
+real acontece.
 
 ## 7. Segurança
 
@@ -112,6 +126,8 @@ em modo mock e nenhuma cobrança real acontece.
   (art. 38), quando aplicável.
 - Contratos (DPA) com Deepgram/Anthropic/Stripe e definição de
   suboperadores.
-- Ligação real entre o consentimento registrado na API e o gate de
-  captura da extensão/console (hoje o aceite da extensão fica só no
-  `chrome.storage.local`).
+- O gate de consentimento é verificado pela API desde o piloto (Etapa 2);
+  falta a mensagem clara no console web e na extensão quando a captura é
+  bloqueada por falta de consentimento ou por limite de plano (item
+  manual 5.4 do checklist do piloto) e a validação da extensão num Chrome
+  real.

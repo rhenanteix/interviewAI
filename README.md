@@ -7,11 +7,11 @@ O InterviewIA é um copiloto multilíngue em tempo real para entrevistas, reuni�
 [![Licença: MIT](https://img.shields.io/badge/Licen%C3%A7a-MIT-green.svg)](LICENSE)
 [![Status: 0.1.x](https://img.shields.io/badge/Status-0.1.x%20em%20desenvolvimento-yellow.svg)](docs/DEV-PLAN.md)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-blue.svg)](https://www.typescriptlang.org/)
-[![Testes: 167 passando](https://img.shields.io/badge/Testes-167%20passando-brightgreen.svg)](docs/DEV-PLAN.md)
+[![Testes: 219 passando](https://img.shields.io/badge/Testes-219%20passando-brightgreen.svg)](docs/DEV-PLAN.md)
 
 ![Landing do InterviewIA](docs/images/hero.png)
 
-> **Status:** desenvolvimento inicial (`0.1.x`). Não é um SaaS de produção. As **Fases 1–4 estão concluídas e verificadas** — banco com pgvector, provedores reais prontos, RAG, cobrança (mock), LGPD, deploy e CI — com **167 testes passando**. Áudio real e cobrança real dependem de chaves de provedor (veja abaixo).
+> **Status:** desenvolvimento inicial (`0.1.x`). Não é um SaaS de produção. As **Fases 1–4 estão concluídas e verificadas** — banco com pgvector, provedores reais prontos, RAG, cobrança (mock), LGPD, deploy e CI — com **219 testes passando** (API 139, providers 73, shared 7). O **piloto controlado EN→PT-BR** (consentimento, métricas por turno, cautela e limites de plano) está implementado e coberto por testes automatizados — ver abaixo. Áudio real e cobrança real dependem de chaves de provedor (veja abaixo).
 
 ---
 
@@ -69,6 +69,42 @@ As imagens abaixo são **capturas reais** do produto rodando localmente em modo 
 - **Microfone virtual** — não implementado (o áudio vai para a API, não para um dispositivo virtual).
 - **App desktop completo** — só um scaffold; o produto hoje é web + extensão.
 - **TTS próprio** — só a leitura da sugestão com as vozes do navegador.
+
+## Piloto controlado EN→PT-BR
+
+Escopo do piloto: entrevista em inglês, transcrição em EN, tradução para
+PT-BR e sugestão curta de resposta em EN, baseada no CV/contexto do
+candidato. O roteiro completo (automatizado + manual) está em
+[`docs/PILOT_CHECKLIST.md`](docs/PILOT_CHECKLIST.md).
+
+- **Consentimento obrigatório e verificado na API** — sem aceite válido da
+  política atual de captura de áudio (`POST /api/v1/consent/audio`), a API
+  não cria sessão (`POST /v1/session` → 403), não emite ticket
+  (`POST /v1/audio-ticket` → 403) e recusa a conexão WebSocket (1008).
+  Revogar o consentimento encerra a sessão ativa (`CONSENT_REVOKED`).
+- **Modo demo claramente identificado** — sem `DEEPGRAM_API_KEY` /
+  `ANTHROPIC_API_KEY`, `/health` responde `mode: demo` e
+  `providers.demo: true`; transcrição/tradução/sugestão são simuladas e as
+  respostas trazem o prefixo `[DEMO]`. As latências do modo demo são
+  simuladas e **não** valem como reais.
+- **Métricas por turno** — STT, tradução, resposta e total por turno, com
+  p50/p95, falhas, reconexões e áudio perdido, no evento `session_metrics`
+  (sem transcrição, tradução ou áudio no relatório).
+- **Níveis de cautela** — `strict` (padrão), `balanced` e `loose`: sem
+  fonte no perfil/documento, a sugestão diz que a informação não está no
+  perfil (`verified: false`, `sources: []`), em vez de inventar.
+- **Limites de plano aplicados** — sessões/mês, minutos de áudio/mês e
+  documentos são validados antes de criar a sessão, emitir o ticket de
+  áudio e aceitar a conexão WebSocket; sem saldo, a API responde
+  `402 PLAN_LIMIT_EXCEEDED`. Os minutos de áudio são medidos dos bytes
+  de áudio de fato recebidos (minuto iniciado conta como consumido) e
+  `GET /api/v1/usage` devolve os números reais.
+- **O que NÃO funciona ainda no piloto** — áudio real de ponta a ponta com
+  chaves (Deepgram/Anthropic) não foi verificado; a extensão não foi
+  testada num Chrome real; não há HTTPS/TLS em produção validado; a
+  latência de STT por turno não é medida no `/v1/audio-stream` (o
+  Deepgram não expõe o instante por utterance). Esses itens continuam
+  manuais no checklist do piloto.
 
 ---
 
@@ -141,6 +177,15 @@ Todas as chaves vão no `.env` (veja `.env.example`) — **nunca** em código ne
 
 Sem `STRIPE_SECRET_KEY`, o checkout responde em modo mock e **nenhuma cobrança real acontece**. Com a chave e os price IDs (`STRIPE_PRICE_PRO`, `STRIPE_PRICE_TEAMS`), cria uma Checkout Session real. O webhook verifica a assinatura HMAC SHA-256 com `STRIPE_WEBHOOK_SECRET`. Consulte `GET /api/v1/billing/plans`, `/billing/subscription` e `/billing/usage` — e `POST /api/v1/billing/usage/check`, que retorna `402 PLAN_LIMIT_EXCEEDED` quando o plano estoura.
 
+Os limites não são só consulta: são **aplicados** antes de criar sessão
+(`POST /api/v1/sessions`, `POST /v1/session`), antes de emitir o ticket
+de áudio (`POST /v1/audio-ticket`) e na aceitação das conexões
+WebSocket (`/v1/stream`, `/v1/audio-stream`) — sem saldo, `402
+PLAN_LIMIT_EXCEEDED` com `plan`, `kind`, `limit` e `used`. O upload de
+documentos também é bloqueado quando o limite do plano é atingido (o
+plano free permite 3 documentos). Só a assinatura `active`/`trialing`
+vale como plano pago: `pending`, `past_due` e `canceled` voltam ao free.
+
 ---
 
 ## Privacidade e LGPD
@@ -193,8 +238,9 @@ Detalhes em [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 | Diarização (falante/confiança por turno) | ⚠️ Real com Deepgram; mock sem chave |
 | Auth JWT + refresh com rotação | ✅ |
 | Persistência PostgreSQL/pgvector | ✅ (fallback automático para JSON) |
-| Cobrança Stripe (mock / real) | ⚠️ |
-| Consentimento, exportação e exclusão (LGPD) | ✅ |
+| Cobrança Stripe (mock / real) | ⚠️ Mock sem chave; limites de plano aplicados nas rotas (402) |
+| Consentimento, exportação e exclusão (LGPD) | ✅ (gate verificado na API; revogação encerra a sessão) |
+| Piloto EN→PT-BR (métricas por turno, cautela, limites) | ✅ Testes automatizados; áudio real e Chrome real manuais (ver `docs/PILOT_CHECKLIST.md`) |
 | Microfone virtual | ❌ Não implementado |
 | App desktop | ⚠️ Só scaffold |
 
@@ -222,7 +268,7 @@ curl -s http://localhost/health
 ```bash
 npm run typecheck
 npm run lint
-npm test        # 167 testes (api 87, providers 73, shared 7)
+npm test        # 219 testes (api 139, providers 73, shared 7)
 npm run build
 ```
 
