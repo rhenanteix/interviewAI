@@ -1,4 +1,4 @@
-import { authenticatedFetch } from './api';
+import { authenticatedFetch, isPolicyVersionCurrent } from './api';
 
 // Cliente tipado da API de plataforma (sessões, perfis e documentos).
 // Os endpoints seguem o contrato da Fase 3:
@@ -67,6 +67,57 @@ export type DocumentItem = {
 
 export type Capabilities = { llm?: string; stt?: string; [key: string]: unknown };
 
+export type PlanId = 'free' | 'pro' | 'teams';
+
+export type UsageKind = 'sessions' | 'audioMinutes' | 'documents' | 'agents';
+
+export interface PlanLimits {
+  sessionsPerMonth: number;
+  audioMinutesPerMonth: number;
+  documents: number;
+  agents: number;
+}
+
+/** Resumo de uso do mês — GET /api/v1/billing/usage (ver billing.ts). */
+export interface UsageSummary {
+  period: string;
+  plan: PlanId;
+  limits: PlanLimits;
+  used: Record<UsageKind, number>;
+  remaining: Record<UsageKind, number>;
+}
+
+export interface PlanInfo {
+  id: PlanId;
+  name: string;
+  priceMonthly: number;
+  currency: string;
+  limits: PlanLimits;
+}
+
+/** Registro de consentimento LGPD — GET /api/v1/consent (ver lgpd.ts). */
+export interface ConsentRecord {
+  id: string;
+  scope: string;
+  granted: boolean;
+  policyVersion: string;
+  grantedAt?: string | null;
+  revokedAt?: string | null;
+  createdAt?: string | null;
+}
+
+export const USAGE_LABELS: Record<UsageKind, string> = {
+  sessions: 'Sessões',
+  audioMinutes: 'Minutos de áudio',
+  documents: 'Documentos',
+  agents: 'Perfis (agentes)',
+};
+
+/** Rótulo do plano em pt-BR. */
+export function planName(plan: PlanId): string {
+  return plan === 'free' ? 'Free' : plan === 'pro' ? 'Pro' : 'Teams';
+}
+
 export const ACTIVE_PROFILE_KEY = 'copilot-active-profile';
 export const CONTEXT_KEY = 'copilot-context';
 export const TARGET_LANG_KEY = 'copilot-target-lang';
@@ -87,14 +138,35 @@ async function readJson<T>(res: Response): Promise<T> {
 async function okOrThrow(res: Response, fallback: string): Promise<void> {
   if (!res.ok) {
     let detail = '';
+    let code = '';
     try {
       const body = await res.clone().json();
-      detail = String((body as { error?: unknown }).error || '');
+      code = String((body as { error?: unknown; code?: unknown }).error || (body as { code?: unknown }).code || '');
+      // O backend já devolve a mensagem em pt-BR (ex.: o corpo 402
+      // PLAN_LIMIT_EXCEEDED traz `message` com uso/limite); prefira-a.
+      detail = String((body as { message?: unknown }).message || '');
     } catch {
       /* corpo não-JSON */
     }
-    throw new Error(detail || `${fallback} (HTTP ${res.status})`);
+    throw new ApiError(detail || code || `${fallback} (HTTP ${res.status})`, res.status, code || undefined);
   }
+}
+
+/** Erro de API com status HTTP e código do backend (ex.: PLAN_LIMIT_EXCEEDED). */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code?: string;
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+/** Verdadeiro quando o erro é o 402 de limite de plano do backend. */
+export function isPlanLimitError(e: unknown): e is ApiError {
+  return e instanceof ApiError && (e.status === 402 || e.code === 'PLAN_LIMIT_EXCEEDED');
 }
 
 export function turnCountOf(s: SessionItem): number {
@@ -306,4 +378,47 @@ export async function getCapabilities(): Promise<Capabilities | null> {
 export function isDemoCapabilities(caps: Capabilities | null): boolean {
   if (!caps) return true;
   return caps.llm === 'mock' || caps.stt === 'mock';
+}
+
+// ------------------------------ Plano e uso ------------------------------
+
+export async function getUsageSummary(): Promise<UsageSummary> {
+  const res = await authenticatedFetch('/api/v1/billing/usage');
+  await okOrThrow(res, 'Não foi possível carregar o uso do plano');
+  return readJson<UsageSummary>(res);
+}
+
+export async function listPlans(): Promise<PlanInfo[]> {
+  const res = await authenticatedFetch('/api/v1/billing/plans');
+  await okOrThrow(res, 'Não foi possível listar os planos');
+  const data = await readJson<{ items?: PlanInfo[] }>(res);
+  return Array.isArray(data.items) ? data.items : [];
+}
+
+// ------------------------------ Consentimento LGPD ------------------------------
+
+export async function listConsents(): Promise<ConsentRecord[]> {
+  const res = await authenticatedFetch('/api/v1/consent');
+  await okOrThrow(res, 'Não foi possível listar os consentimentos');
+  const data = await readJson<{ items?: ConsentRecord[] }>(res);
+  return Array.isArray(data.items) ? data.items : [];
+}
+
+export async function revokeConsent(id: string): Promise<ConsentRecord> {
+  const res = await authenticatedFetch(`/api/v1/consent/${encodeURIComponent(id)}/revoke`, {
+    method: 'POST',
+  });
+  await okOrThrow(res, 'Não foi possível revogar o consentimento');
+  return readJson<ConsentRecord>(res);
+}
+
+/** Consentimento de captura de áudio ativo na política atual, se houver. */
+export function activeAudioConsent(consents: ConsentRecord[]): ConsentRecord | undefined {
+  return consents.find(
+    (c) =>
+      c.scope === 'audio_capture' &&
+      c.granted &&
+      !c.revokedAt &&
+      isPolicyVersionCurrent(String(c.policyVersion ?? '')),
+  );
 }

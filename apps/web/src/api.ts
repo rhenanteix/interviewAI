@@ -1,4 +1,4 @@
-export const API=(import.meta.env.VITE_API_URL||`${location.protocol}//${location.hostname}:3001`).replace(/\/$/,'');
+export const API=(import.meta.env.VITE_API_URL||(typeof location!=='undefined'?`${location.protocol}//${location.hostname}:3001`:'http://localhost:3001')).replace(/\/$/,'');
 export const socketUrl=(path:string)=>API.replace(/^http/,'ws')+path;
 
 let refreshing:Promise<string>|null=null;

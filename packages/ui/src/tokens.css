@@ -1,0 +1,89 @@
+/**
+ * InterviewIA — tokens CSS.
+ *
+ * Tema claro por padrão; tema escuro via `data-theme="dark"` no <html>.
+ * Os valores espelham `tokens.ts` (fonte de verdade em JS/TS).
+ * Importe este arquivo (ou `components.css`, que já o importa) uma vez
+ * no entrypoint do app.
+ */
+
+:root {
+  /* --- Tipografia --- */
+  --ia-font-sans: Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --ia-font-mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* --- Escala de espaçamento (base 4px) --- */
+  --ia-space-1: 0.25rem;
+  --ia-space-2: 0.5rem;
+  --ia-space-3: 0.75rem;
+  --ia-space-4: 1rem;
+  --ia-space-5: 1.25rem;
+  --ia-space-6: 1.5rem;
+  --ia-space-8: 2rem;
+  --ia-space-10: 2.5rem;
+  --ia-space-12: 3rem;
+  --ia-space-16: 4rem;
+
+  /* --- Raios --- */
+  --ia-radius-sm: 0.5rem;
+  --ia-radius-md: 0.625rem;
+  --ia-radius-lg: 1rem;
+  --ia-radius-xl: 1.375rem;
+  --ia-radius-full: 9999px;
+
+  /* --- Sombras --- */
+  --ia-shadow-sm: 0 1px 2px rgb(16 24 40 / 0.06), 0 1px 3px rgb(16 24 40 / 0.1);
+  --ia-shadow-md: 0 6px 24px rgb(23 37 61 / 0.08);
+  --ia-shadow-lg: 0 16px 45px rgb(0 0 0 / 0.12);
+  --ia-shadow-xl: 0 25px 90px rgb(0 0 0 / 0.3);
+
+  /* --- Cor: tema claro (padrão) --- */
+  --ia-color-bg: #f6f8fb;
+  --ia-color-surface: #ffffff;
+  --ia-color-surface-muted: #eef2f7;
+  --ia-color-border: #e2e8f0;
+  --ia-color-text: #17253d;
+  --ia-color-text-muted: #64748b;
+  --ia-color-text-inverse: #ecf4ff;
+
+  /* Acento da marca: verde-azulado escuro (AA sobre branco). */
+  --ia-color-accent: #0b8a6e;
+  --ia-color-accent-strong: #0a6e59;
+  --ia-color-accent-contrast: #ffffff;
+  --ia-color-accent-soft: #d1fae5;
+
+  /* Semânticas (fundo claro). */
+  --ia-color-success: #15803d;
+  --ia-color-success-bg: #dcfce7;
+  --ia-color-warning: #b45309;
+  --ia-color-warning-bg: #fef3c7;
+  --ia-color-danger: #b91c1c;
+  --ia-color-danger-bg: #fee2e2;
+  --ia-color-info: #1d4ed8;
+  --ia-color-info-bg: #dbeafe;
+}
+
+/* --- Tema escuro: mesma marca, menta vivo sobre azul-marinho --- */
+[data-theme='dark'] {
+  --ia-color-bg: #0b111e;
+  --ia-color-surface: #111b2b;
+  --ia-color-surface-muted: #0c1626;
+  --ia-color-border: #29394d;
+  --ia-color-text: #ecf4ff;
+  --ia-color-text-muted: #9daec2;
+  --ia-color-text-inverse: #17253d;
+
+  --ia-color-accent: #4ee0b4;
+  --ia-color-accent-strong: #6ee7b7;
+  --ia-color-accent-contrast: #06251e;
+  --ia-color-accent-soft: #122a34;
+
+  --ia-color-success: #4ade80;
+  --ia-color-success-bg: #14532d;
+  --ia-color-warning: #fbbf24;
+  --ia-color-warning-bg: #451a03;
+  --ia-color-danger: #f87171;
+  --ia-color-danger-bg: #450a0a;
+  --ia-color-info: #60a5fa;
+  --ia-color-info-bg: #172554;
+}

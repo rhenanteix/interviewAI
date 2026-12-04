@@ -1,0 +1,225 @@
+@import './tokens.css';
+
+/**
+ * InterviewIA — estilos dos componentes base de `@interviewia/ui`.
+ * Todas as cores/espaços/raios vêm de `tokens.css` (variáveis --ia-*).
+ * Importe este arquivo uma vez no entrypoint do app:
+ *   import '@interviewia/ui/components.css';
+ * As classes usam o prefixo `ia-` para não colidir com o CSS legado.
+ */
+
+/* ---------- Button ---------- */
+.ia-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ia-space-2);
+  font: inherit;
+  font-weight: 700;
+  font-size: 0.875rem;
+  line-height: 1;
+  padding: 0.8125rem 1.1875rem;
+  border-radius: var(--ia-radius-md);
+  border: 1px solid transparent;
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: filter 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+.ia-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.ia-btn--primary {
+  background: var(--ia-color-accent);
+  color: var(--ia-color-accent-contrast);
+}
+.ia-btn--primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+.ia-btn--secondary {
+  background: var(--ia-color-surface-muted);
+  color: var(--ia-color-text);
+  border-color: var(--ia-color-border);
+}
+.ia-btn--secondary:hover:not(:disabled) {
+  border-color: var(--ia-color-text-muted);
+}
+.ia-btn--ghost {
+  background: transparent;
+  color: var(--ia-color-accent);
+}
+.ia-btn--ghost:hover:not(:disabled) {
+  background: var(--ia-color-accent-soft);
+}
+.ia-btn--danger {
+  background: var(--ia-color-danger);
+  color: #ffffff;
+}
+.ia-btn--sm {
+  font-size: 0.8125rem;
+  padding: 0.625rem 0.875rem;
+}
+.ia-btn--lg {
+  font-size: 1rem;
+  padding: 1rem 1.5rem;
+}
+.ia-btn--block {
+  width: 100%;
+}
+
+/* ---------- Card ---------- */
+.ia-card {
+  background: var(--ia-color-surface);
+  border: 1px solid var(--ia-color-border);
+  border-radius: var(--ia-radius-xl);
+  box-shadow: var(--ia-shadow-md);
+  padding: var(--ia-space-6);
+}
+.ia-card--flat {
+  box-shadow: none;
+}
+.ia-card__header {
+  margin-bottom: var(--ia-space-4);
+}
+.ia-card__title {
+  margin: 0;
+  font-size: 1.1875rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--ia-color-text);
+}
+.ia-card__description {
+  margin: var(--ia-space-2) 0 0;
+  font-size: 0.875rem;
+  line-height: 1.6;
+  color: var(--ia-color-text-muted);
+}
+.ia-card__footer {
+  margin-top: var(--ia-space-6);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ia-space-4);
+}
+
+/* ---------- Badge ---------- */
+.ia-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ia-space-1);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 0.5625rem 0.8125rem;
+  border-radius: var(--ia-radius-full);
+  border: 1px solid var(--ia-color-border);
+  background: var(--ia-color-surface-muted);
+  color: var(--ia-color-text-muted);
+  white-space: nowrap;
+}
+.ia-badge--brand {
+  background: var(--ia-color-accent-soft);
+  border-color: transparent;
+  color: var(--ia-color-accent);
+}
+.ia-badge--success {
+  background: var(--ia-color-success-bg);
+  border-color: transparent;
+  color: var(--ia-color-success);
+}
+.ia-badge--warning {
+  background: var(--ia-color-warning-bg);
+  border-color: transparent;
+  color: var(--ia-color-warning);
+}
+.ia-badge--danger {
+  background: var(--ia-color-danger-bg);
+  border-color: transparent;
+  color: var(--ia-color-danger);
+}
+.ia-badge--info {
+  background: var(--ia-color-info-bg);
+  border-color: transparent;
+  color: var(--ia-color-info);
+}
+
+/* ---------- Field / Label / Input ---------- */
+.ia-field {
+  display: block;
+}
+.ia-field + .ia-field {
+  margin-top: var(--ia-space-5);
+}
+.ia-label {
+  display: block;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: var(--ia-color-text);
+  margin-bottom: var(--ia-space-2);
+}
+.ia-input,
+.ia-textarea,
+.ia-select {
+  display: block;
+  width: 100%;
+  font: inherit;
+  font-size: 0.9375rem;
+  color: var(--ia-color-text);
+  background: var(--ia-color-surface);
+  border: 1px solid var(--ia-color-border);
+  border-radius: var(--ia-radius-md);
+  padding: 0.75rem 0.875rem;
+}
+.ia-input::placeholder,
+.ia-textarea::placeholder {
+  color: var(--ia-color-text-muted);
+  opacity: 0.75;
+}
+.ia-input:focus,
+.ia-textarea:focus,
+.ia-select:focus {
+  outline: 2px solid var(--ia-color-accent);
+  outline-offset: 1px;
+  border-color: var(--ia-color-accent);
+}
+.ia-input:disabled,
+.ia-textarea:disabled,
+.ia-select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.ia-input--error,
+.ia-textarea--error,
+.ia-select--error {
+  border-color: var(--ia-color-danger);
+}
+.ia-textarea {
+  min-height: 7rem;
+  resize: vertical;
+  line-height: 1.6;
+}
+.ia-hint {
+  display: block;
+  margin-top: var(--ia-space-2);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--ia-color-text-muted);
+}
+.ia-error {
+  display: block;
+  margin-top: var(--ia-space-2);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--ia-color-danger);
+}
+
+/* ---------- Eyebrow (kicker de seção) ---------- */
+.ia-eyebrow {
+  font-size: 0.6875rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ia-color-accent);
+}

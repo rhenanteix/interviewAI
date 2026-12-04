@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { Button, Card, CardDescription, CardHeader, CardTitle, Field, Input } from '@interviewia/ui';
 import {
   deleteSession,
   endSession,
@@ -102,101 +103,109 @@ export function HistoryView() {
   }
 
   return (
-    <section className="panel">
-      <h2>Histórico de sessões</h2>
-      <p>Sessões registradas no servidor, com todos os turnos. Use a busca para encontrar uma fala, tradução ou resposta.</p>
+    <Card>
+      <CardHeader>
+        <CardTitle>Histórico de sessões</CardTitle>
+        <CardDescription>
+          Sessões registradas no servidor, com todos os turnos. Use a busca para encontrar uma fala, tradução ou
+          resposta.
+        </CardDescription>
+      </CardHeader>
       <form
-        className="inputrow"
-        style={{ margin: '18px 0' }}
+        className="search-row"
         onSubmit={(e) => {
           e.preventDefault();
           void load(q.trim());
         }}
       >
-        <input
+        <Input
           value={q}
           onChange={(e) => setQ(e.target.value)}
           placeholder="Buscar por texto da sessão…"
           aria-label="Buscar sessões"
         />
-        <button type="submit">Buscar</button>
+        <Button type="submit">Buscar</Button>
         {q && (
-          <button
+          <Button
             type="button"
-            className="secondary"
+            variant="secondary"
             onClick={() => {
               setQ('');
               void load('');
             }}
           >
             Limpar
-          </button>
+          </Button>
         )}
       </form>
       {error && (
-        <p role="alert" style={{ color: '#ffb6bd' }}>
+        <p role="alert" className="alert alert--error">
           {error}
         </p>
       )}
-      {notice && <p style={{ color: '#7ee2b8' }}>{notice}</p>}
+      {notice && (
+        <p role="status" className="alert alert--success">
+          {notice}
+        </p>
+      )}
       {loading ? (
-        <p>Carregando sessões…</p>
+        <p className="muted">Carregando sessões…</p>
       ) : sessions.length === 0 ? (
         <p className="muted">Nenhuma sessão encontrada. Inicie uma sessão ao vivo ou no streaming para registrar turnos aqui.</p>
       ) : (
         <div>
           {sessions.map((s) => (
-            <article key={s.id} style={{ borderBottom: '1px solid #29394d', padding: '14px 0' }}>
-              <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
-                <div style={{ flex: 1, minWidth: 200 }}>
-                  <strong>{formatDate(s.startedAt || s.createdAt)}</strong>
-                  <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>
-                    {turnCountOf(s)} turno(s)
-                    {s.mode ? ` · modo ${s.mode}` : ''}
-                    {s.profileName ? ` · perfil ${s.profileName}` : s.profileId ? ` · perfil ${s.profileId.slice(0, 8)}…` : ''}
-                    {s.endedAt ? ' · encerrada' : ' · aberta'}
-                  </div>
+            <article key={s.id} className="list-row">
+              <div className="list-row__main">
+                <strong>{formatDate(s.startedAt || s.createdAt)}</strong>
+                <div className="muted">
+                  {turnCountOf(s)} turno(s)
+                  {s.mode ? ` · modo ${s.mode}` : ''}
+                  {s.profileName ? ` · perfil ${s.profileName}` : s.profileId ? ` · perfil ${s.profileId.slice(0, 8)}…` : ''}
+                  {s.endedAt ? ' · encerrada' : ' · aberta'}
                 </div>
-                <button className="secondary" onClick={() => void openSession(s.id)}>
+              </div>
+              <div className="list-row__actions">
+                <Button variant="secondary" size="sm" onClick={() => void openSession(s.id)}>
                   Abrir
-                </button>
-                <button className="secondary" disabled={busyId === s.id} onClick={() => void doExport(s, 'json')}>
+                </Button>
+                <Button variant="ghost" size="sm" disabled={busyId === s.id} onClick={() => void doExport(s, 'json')}>
                   JSON
-                </button>
-                <button className="secondary" disabled={busyId === s.id} onClick={() => void doExport(s, 'txt')}>
+                </Button>
+                <Button variant="ghost" size="sm" disabled={busyId === s.id} onClick={() => void doExport(s, 'txt')}>
                   TXT
-                </button>
-                <button className="secondary" disabled={busyId === s.id} onClick={() => void removeSession(s.id)}>
+                </Button>
+                <Button variant="danger" size="sm" disabled={busyId === s.id} onClick={() => void removeSession(s.id)}>
                   Excluir
-                </button>
+                </Button>
               </div>
             </article>
           ))}
         </div>
       )}
 
-      {detailLoading && <p>Carregando sessão…</p>}
+      {detailLoading && <p className="muted">Carregando sessão…</p>}
       {selected && (
-        <article style={{ marginTop: 24, borderTop: '1px solid #29394d', paddingTop: 20 }}>
+        <article className="detail">
           <h3>
             Sessão de {formatDate(selected.startedAt || selected.createdAt)}
             {selected.endedAt ? ` — encerrada em ${formatDate(selected.endedAt)}` : ' — aberta'}
           </h3>
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', margin: '12px 0 20px' }}>
-            <button className="secondary" disabled={busyId === selected.id} onClick={() => void doExport(selected, 'json')}>
+          <div className="card-actions">
+            <Button variant="secondary" size="sm" disabled={busyId === selected.id} onClick={() => void doExport(selected, 'json')}>
               Exportar JSON
-            </button>
-            <button className="secondary" disabled={busyId === selected.id} onClick={() => void doExport(selected, 'txt')}>
+            </Button>
+            <Button variant="secondary" size="sm" disabled={busyId === selected.id} onClick={() => void doExport(selected, 'txt')}>
               Exportar TXT
-            </button>
+            </Button>
             {!selected.endedAt && (
-              <button className="secondary" disabled={busyId === selected.id} onClick={() => void doEnd(selected)}>
+              <Button variant="secondary" size="sm" disabled={busyId === selected.id} onClick={() => void doEnd(selected)}>
                 Encerrar sessão
-              </button>
+              </Button>
             )}
-            <button className="secondary" onClick={() => setSelected(null)}>
+            <Button variant="ghost" size="sm" onClick={() => setSelected(null)}>
               Fechar detalhe
-            </button>
+            </Button>
           </div>
           {(selected.turns || []).length === 0 ? (
             <p className="muted">Esta sessão não tem turnos registrados.</p>
@@ -204,13 +213,13 @@ export function HistoryView() {
             selected.turns!.map((t, i) => {
               const lat = turnLatency(t);
               return (
-                <article key={t.id || i} style={{ borderBottom: '1px solid #29394d', padding: '14px 0' }}>
+                <article key={t.id || i} className="turn">
                   <small className="muted">
                     Turno {i + 1} · {speakerLabel(t.speaker)}
                     {lat !== null ? ` · ${lat} ms` : ''}
                     {typeof t.confidence === 'number' ? ` · confiança ${Math.round(t.confidence * 100)}%` : ''}
                   </small>
-                  <p style={{ marginTop: 8 }}>
+                  <p>
                     <b>Original:</b> {t.original}
                   </p>
                   {t.translation && (
@@ -229,6 +238,6 @@ export function HistoryView() {
           )}
         </article>
       )}
-    </section>
+    </Card>
   );
 }
