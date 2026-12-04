@@ -245,6 +245,7 @@ function App() {
           setAnswer(d.text || '');
           setLatency(d.latency_ms ?? null);
           setTurnCount((n) => n + 1);
+
           setAnswerSources(Array.isArray(d.sources) ? d.sources : []);
           setAnswerVerified(typeof d.verified === 'boolean' ? d.verified : null);
         }

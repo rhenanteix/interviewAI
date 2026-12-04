@@ -9,9 +9,11 @@ O InterviewIA é um copiloto multilíngue em tempo real para entrevistas, reuni�
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-blue.svg)](https://www.typescriptlang.org/)
 [![Testes: 257 passando](https://img.shields.io/badge/Testes-257%20passando-brightgreen.svg)](docs/DEV-PLAN.md)
 
+
 ![Landing do InterviewIA (novo visual)](docs/images/hero-redesign.png)
 
 > **Status:** desenvolvimento inicial (`0.1.x`). Não é um SaaS de produção. As **Fases 1–4 estão concluídas e verificadas** — banco com pgvector, provedores reais prontos, RAG, cobrança (mock), LGPD, deploy e CI — com **257 testes passando** (API 139, landing 9, web 10, providers 73, shared 7, ui 19). O **piloto controlado EN→PT-BR** (consentimento, métricas por turno, cautela e limites de plano) está implementado e coberto por testes automatizados — ver abaixo. Áudio real e cobrança real dependem de chaves de provedor (veja abaixo). Landing e console foram redesenhados em 2026-12-04 (ver [Redesign](#redesign--novo-visual-2026-12-04)).
+
 
 ---
 
@@ -322,6 +324,7 @@ curl -s http://localhost/health
 npm run typecheck
 npm run lint
 npm test        # 257 testes (api 139, landing 9, web 10, providers 73, shared 7, ui 19)
+
 npm run build
 ```
 
