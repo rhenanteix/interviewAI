@@ -18,6 +18,9 @@
     <button id="btnClear" class="btn-danger">Apagar dados locais</button>
   </div>
   <div id="status">Pronto. Abra a aba da entrevista e clique em Iniciar.</div>
+  <div id="demoBadge" class="demo-badge escondido">Modo demo — sem chave de provedor configurada no servidor</div>
+  <div id="errorBox" class="error-box escondido" role="alert"></div>
+  <div id="reconnectChip" class="reconnect-chip escondido" role="status">Reconectando…</div>
   <div id="capturingIndicator" class="indicator escondido" role="status" aria-label="Capturando áudio da aba">
     <span class="indicator-dot"></span>
     <strong>Capturando áudio da aba</strong>
@@ -36,12 +39,19 @@
   <div class="panels">
     <section class="panel-original">
       <h3>Legenda original (ao vivo)</h3>
+      <div id="speakerNow" class="speaker-line escondido"></div>
       <div id="transcript" class="transcript"></div>
       <div id="partialLine" class="partial-line"></div>
     </section>
     <section class="panel-translation">
       <h3>Tradução ao vivo</h3>
       <div id="translation" class="translation"></div>
+    </section>
+  <section class="panel-suggestion">
+      <h3>Sugestão de resposta</h3>
+      <div id="suggestion" class="suggestion">Aguardando a primeira pergunta… A sugestão de resposta do servidor aparece aqui quando a captura estiver ativa.</div>
+      <div id="suggestionMeta" class="suggestion-meta escondido"></div>
+      <button id="btnCopySuggestion" class="btn-copy escondido">Copiar sugestão</button>
     </section>
   </div>
   <p class="memo">MVP: áudio enviado para a API via WebSocket; legendas geradas pelo servidor. Nada é persistido por padrão.</p>
