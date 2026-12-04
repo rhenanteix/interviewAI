@@ -40,6 +40,19 @@ describe('FakeSttProvider + FakeTranslationProvider (integração, sem chave, se
     await translator.stop();
   });
 
+  it('FakeTranslationProvider traduz frases de entrevista com o dicionário demo', async () => {
+    const translator = new FakeTranslationProvider(0);
+    const recebidos: string[] = [];
+    translator.on('final', (e: unknown) => {
+      if ((e as { type: string }).type === 'final') recebidos.push((e as { text?: string }).text ?? '');
+    });
+    await translator.start({ targetLang: 'pt-BR', sourceLang: 'en' });
+    translator.sendText('tell me about yourself');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(recebidos[0]).toBe('conte-me sobre você');
+    await translator.stop();
+  });
+
   it('FakeTranslationProvider traduz para en com debounce zero', async () => {
     const translator = new FakeTranslationProvider(0);
     await translator.start({ targetLang: 'en', sourceLang: 'pt-BR' });

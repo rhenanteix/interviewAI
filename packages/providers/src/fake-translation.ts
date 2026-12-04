@@ -7,6 +7,7 @@ import type {
   TranslationProvider,
 } from './interfaces.js';
 import { SimpleEventEmitter } from './event-emitter.js';
+import { translateDemo } from './demo-dictionary.js';
 
 export class FakeTranslationProvider implements TranslationProvider {
   private emitter = new SimpleEventEmitter();
@@ -44,12 +45,7 @@ export class FakeTranslationProvider implements TranslationProvider {
       this.emitter.emit('final', { type: 'final', text: texto });
       return;
     }
-    let resultado = texto;
-    if (targetLang === 'en') {
-      resultado = texto.replace(/olá/g, 'hello').replace(/entrevista/g, 'interview').replace(/técnico/g, 'technical');
-    } else if (targetLang === 'es') {
-      resultado = texto.replace(/olá/g, 'hola').replace(/entrevista/g, 'entrevista').replace(/técnico/g, 'técnico');
-    }
+    let resultado = translateDemo(texto, targetLang as Lang) ?? texto;
     if (resultado === texto) resultado = `${texto} [${targetLang}]`;
     this.emitter.emit('final', { type: 'final', text: resultado });
   }

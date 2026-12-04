@@ -10,10 +10,19 @@ import { SimpleEventEmitter } from './event-emitter.js';
 
 const VAD_FRAME_MS = 20; // cada frame de VAD tem 20 ms
 const VAD_FRAME_SAMPLES = (16000 * VAD_FRAME_MS) / 1000; // 320 amostras a 16 kHz
-const SPEECH_THRESHOLD = 0.015; // RMS acima disso é fala
-const SILENCE_TIMEOUT_MS = 600; // silêncio para fechar segmento
-const MAX_SEGMENT_MS = 15000; // segmento máximo antes de forçar envio
+const DEFAULT_SPEECH_THRESHOLD = 0.015; // RMS acima disso é fala
+const DEFAULT_SILENCE_TIMEOUT_MS = 600; // silêncio para fechar segmento
+const DEFAULT_MAX_SEGMENT_MS = 15000; // segmento máximo antes de forçar envio
 const MIN_SPEECH_MS = 300; // mínimo de fala para considerar segmento válido
+const WHISPER_TIMEOUT_MS = 10_000; // timeout por requisição ao Whisper
+const WHISPER_MAX_RETRIES = 1; // 1 retry para erro transitório
+
+function envNumber(name: string, fallback: number): number {
+  const raw = process.env[name]?.trim();
+  if (!raw) return fallback;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
 
 function rmsPcm16(samples: Int16Array): number {
   let soma = 0;
@@ -64,6 +73,20 @@ function pcm16ToWav(samples: Int16Array, sampleRate: number): Uint8Array {
   return buf;
 }
 
+export interface WhisperSttOptions {
+  whisperUrl?: string;
+  language?: string;
+  sampleRate?: number;
+  /** RMS acima disso é fala. Padrão 0.015; env WHISPER_VAD_THRESHOLD. */
+  vadThreshold?: number;
+  /** Silêncio (ms) para fechar segmento. Padrão 600; env WHISPER_SILENCE_MS. */
+  silenceMs?: number;
+  /** Segmento máximo (ms) antes de forçar envio. Padrão 15000; env WHISPER_MAX_SEGMENT_MS. */
+  maxSegmentMs?: number;
+  /** Timeout por requisição (ms). Padrão 10000. */
+  timeoutMs?: number;
+}
+
 export class WhisperSttProvider implements SttProvider {
   private emitter = new SimpleEventEmitter();
   private started = false;
@@ -74,14 +97,23 @@ export class WhisperSttProvider implements SttProvider {
   private segmentStartMs = 0;
   private readonly options: Required<SttProviderOptions>;
   private readonly whisperUrl: string;
+  private readonly vadThreshold: number;
+  private readonly silenceTimeoutMs: number;
+  private readonly maxSegmentMs: number;
+  private readonly timeoutMs: number;
   private language: Lang;
 
-  constructor(opts: { whisperUrl?: string; language?: string; sampleRate?: number } = {}) {
+  constructor(opts: WhisperSttOptions = {}) {
     this.whisperUrl = opts.whisperUrl ?? process.env.WHISPER_URL ?? 'http://localhost:8080/inference';
     this.options = {
       language: opts.language ?? 'pt-BR',
       sampleRate: opts.sampleRate ?? 16000,
     };
+    // Opções > env > defaults atuais (mantidos).
+    this.vadThreshold = opts.vadThreshold ?? envNumber('WHISPER_VAD_THRESHOLD', DEFAULT_SPEECH_THRESHOLD);
+    this.silenceTimeoutMs = opts.silenceMs ?? envNumber('WHISPER_SILENCE_MS', DEFAULT_SILENCE_TIMEOUT_MS);
+    this.maxSegmentMs = opts.maxSegmentMs ?? envNumber('WHISPER_MAX_SEGMENT_MS', DEFAULT_MAX_SEGMENT_MS);
+    this.timeoutMs = opts.timeoutMs ?? WHISPER_TIMEOUT_MS;
     this.language = this.options.language as Lang;
   }
 
@@ -104,7 +136,7 @@ export class WhisperSttProvider implements SttProvider {
     for (let i = 0; i + VAD_FRAME_SAMPLES <= pcm16.length; i += VAD_FRAME_SAMPLES) {
       const frame = pcm16.subarray(i, i + VAD_FRAME_SAMPLES);
       const level = rmsPcm16(frame);
-      if (level > SPEECH_THRESHOLD) {
+      if (level > this.vadThreshold) {
         this.speechSamples += VAD_FRAME_SAMPLES;
         this.silenceSamples = 0;
       } else {
@@ -118,8 +150,8 @@ export class WhisperSttProvider implements SttProvider {
     const falaMs = (this.speechSamples / this.options.sampleRate) * 1000;
 
     const deveEnviar =
-      (silencioMs > SILENCE_TIMEOUT_MS && falaMs > MIN_SPEECH_MS) ||
-      segmentoMs > MAX_SEGMENT_MS;
+      (silencioMs > this.silenceTimeoutMs && falaMs > MIN_SPEECH_MS) ||
+      segmentoMs > this.maxSegmentMs;
 
     if (deveEnviar && this.bufferSamples > 0) {
       const segmento = this.concatenarBuffer();
@@ -149,30 +181,54 @@ export class WhisperSttProvider implements SttProvider {
 
   private async enviarWhisper(samples: Int16Array): Promise<void> {
     if (samples.length < this.options.sampleRate * 0.5) return; // menos de 0.5s, ignora
-    try {
-      const wav = pcm16ToWav(samples, this.options.sampleRate);
-      const form = new FormData();
-      form.append('file', new Blob([wav as unknown as BlobPart], { type: 'audio/wav' }), 'audio.wav');
-      form.append('language', this.language);
-      form.append('task', 'transcribe');
-      const res = await fetch(this.whisperUrl, { method: 'POST', body: form });
-      if (!res.ok) {
+    const wav = pcm16ToWav(samples, this.options.sampleRate);
+    let lastError: Error | undefined;
+    for (let attempt = 0; attempt <= WHISPER_MAX_RETRIES; attempt++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+      try {
+        const form = new FormData();
+        form.append('file', new Blob([wav as unknown as BlobPart], { type: 'audio/wav' }), 'audio.wav');
+        form.append('language', this.language);
+        form.append('task', 'transcribe');
+        const res = await fetch(this.whisperUrl, {
+          method: 'POST',
+          body: form,
+          signal: controller.signal,
+        });
+        if (!res.ok) {
+          // 5xx/429 são transitórios: 1 retry. 4xx não.
+          const retryable = res.status >= 500 || res.status === 429;
+          if (retryable && attempt < WHISPER_MAX_RETRIES) continue;
+          this.emitter.emit('error', {
+            type: 'error',
+            error: { message: `Whisper HTTP ${res.status}`, code: 'WHISPER_HTTP_ERROR' },
+          });
+          return;
+        }
+        const data = (await res.json()) as { text?: string };
+        const texto = data.text?.trim();
+        if (texto) {
+          this.emitter.emit('final', { type: 'final', text: texto, isFinal: true, language: this.language });
+        }
+        return;
+      } catch (e) {
+        lastError = e instanceof Error ? e : new Error(String(e));
+        if (attempt < WHISPER_MAX_RETRIES) continue; // erro de rede/timeout: 1 retry
         this.emitter.emit('error', {
           type: 'error',
-          error: { message: `Whisper HTTP ${res.status}`, code: 'WHISPER_HTTP_ERROR' },
+          error: {
+            message:
+              lastError.name === 'AbortError'
+                ? `Whisper: timeout após ${this.timeoutMs}ms`
+                : lastError.message,
+            code: 'WHISPER_ERROR',
+          },
         });
         return;
+      } finally {
+        clearTimeout(timer);
       }
-      const data = (await res.json()) as { text?: string };
-      const texto = data.text?.trim();
-      if (texto) {
-        this.emitter.emit('final', { type: 'final', text: texto, isFinal: true, language: this.language });
-      }
-    } catch (e) {
-      this.emitter.emit('error', {
-        type: 'error',
-        error: { message: e instanceof Error ? e.message : String(e), code: 'WHISPER_ERROR' },
-      });
     }
   }
 

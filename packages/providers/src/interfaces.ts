@@ -6,6 +6,7 @@ export interface SttPartialEvent {
   type: 'partial';
   text: string;
   stability?: number;
+  speaker?: number;
 }
 
 export interface SttFinalEvent {
@@ -13,6 +14,9 @@ export interface SttFinalEvent {
   text: string;
   isFinal: true;
   language?: string;
+  speaker?: number;
+  speakers?: number[];
+  confidence?: number;
 }
 
 export interface SttErrorEvent {
@@ -97,4 +101,23 @@ export interface TranslationProviderConfig {
   debounceMs?: number;
   anthropicApiKey?: string;
   model?: string;
+}
+
+/** Configuração STT resolvida a partir do ambiente, com o motivo da escolha. */
+export type ResolvedSttConfig = SttProviderConfig & { reason?: string };
+
+/** Configuração de tradução resolvida a partir do ambiente, com o motivo da escolha. */
+export type ResolvedTranslationConfig = TranslationProviderConfig & { reason?: string };
+
+export interface ProviderStatus {
+  type: string;
+  configured: boolean;
+  reason?: string;
+}
+
+export interface ProvidersDescription {
+  stt: ProviderStatus;
+  translation: ProviderStatus;
+  diarization: boolean;
+  embeddings: 'noop';
 }
