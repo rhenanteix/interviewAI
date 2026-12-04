@@ -69,10 +69,12 @@ export const apiStreamMessageIn = z.object({
   type: z.enum(['configure', 'stop']),
   target_lang: z.enum(['pt-BR', 'en', 'es']).optional(),
   context: z.string().max(12000).optional(),
+  // Etapa 4 — nível de cautela da sugestão (padrão strict, o seguro).
+  caution: z.enum(['strict', 'balanced', 'loose']).optional(),
 });
 
 export const apiStreamEventOut = z.object({
-  type: z.enum(['partial', 'final', 'error', 'audio_ready', 'audio_closed', 'translated']),
+  type: z.enum(['partial', 'final', 'error', 'audio_ready', 'audio_closed', 'translated', 'session_metrics']),
   text: z.string().optional(),
   lang: z.string().optional(),
   code: z.string().optional(),
@@ -82,6 +84,9 @@ export const apiStreamEventOut = z.object({
   sttLatency_ms: z.number().optional(),
   translationLatency_ms: z.number().optional(),
   totalLatency_ms: z.number().optional(),
+  // Etapa 3 — relatório exportável da sessão (só latências, contagens e
+  // códigos; sem transcrição, tradução ou áudio).
+  metrics: z.unknown().optional(),
 });
 
 export type ApiSessionRequest = z.infer<typeof apiSessionRequest>;

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Badge, Button, Card, CardDescription, CardHeader, CardTitle, Field, Input, Select, Textarea } from '@interviewia/ui';
 import {
   ACTIVE_PROFILE_KEY,
   CONTEXT_KEY,
@@ -7,13 +8,17 @@ import {
   deleteDocument,
   deleteProfile,
   formatDate,
+  getUsageSummary,
+  isPlanLimitError,
   listDocuments,
   listProfiles,
+  planName,
   updateProfile,
   uploadDocument,
   type DocumentItem,
   type Profile,
   type ProfileInput,
+  type UsageSummary,
 } from './platform';
 
 const EMPTY_FORM: ProfileInput = { name: '', context: '', targetLang: 'pt-BR', tone: 'neutral' };
@@ -33,6 +38,7 @@ export function ProfilesView() {
   const [docsLoading, setDocsLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [busyDocId, setBusyDocId] = useState<string | null>(null);
+  const [usage, setUsage] = useState<UsageSummary | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -50,6 +56,11 @@ export function ProfilesView() {
         setError(e instanceof Error ? e.message : 'Não foi possível listar os documentos.');
       } finally {
         setDocsLoading(false);
+      }
+      try {
+        setUsage(await getUsageSummary());
+      } catch {
+        /* o limite de documentos fica indisponível; o upload continua valendo */
       }
     })();
   }, []);
@@ -150,8 +161,19 @@ export function ProfilesView() {
       setDocuments((prev) => [doc, ...prev]);
       setNotice(`Documento “${doc.name}” enviado (${doc.chunks ?? 0} chunk(s) indexados).`);
       if (fileRef.current) fileRef.current.value = '';
+      try {
+        setUsage(await getUsageSummary());
+      } catch {
+        /* uso atualizado na próxima visita */
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Não foi possível enviar o documento.');
+      // 402 PLAN_LIMIT_EXCEEDED: o backend já devolve a mensagem em pt-BR
+      // com uso/limite — mostrá-la como está, com o próximo passo claro.
+      if (isPlanLimitError(err)) {
+        setError(`${err.message} Exclua um documento ou faça upgrade do plano para enviar outro.`);
+      } else {
+        setError(err instanceof Error ? err.message : 'Não foi possível enviar o documento.');
+      }
     } finally {
       setUploading(false);
     }
@@ -164,6 +186,11 @@ export function ProfilesView() {
       await deleteDocument(id);
       setDocuments((prev) => prev.filter((d) => d.id !== id));
       setNotice('Documento excluído.');
+      try {
+        setUsage(await getUsageSummary());
+      } catch {
+        /* uso atualizado na próxima visita */
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Não foi possível excluir o documento.');
     } finally {
@@ -172,159 +199,169 @@ export function ProfilesView() {
   }
 
   return (
-    <>
-      <section className="panel">
-        <h2>Perfis</h2>
-        <p>
-          Um perfil guarda seu contexto (currículo, vaga, fatos) e o idioma-alvo. O perfil ativo é usado como
-          contexto nas sessões de streaming e ao vivo. Sem perfil ativo, vale o contexto avulso abaixo.
-        </p>
+    <div className="stack">
+      <Card>
+        <CardHeader>
+          <CardTitle>Perfis</CardTitle>
+          <CardDescription>
+            Um perfil guarda seu contexto (currículo, vaga, fatos) e o idioma-alvo. O perfil ativo é usado como
+            contexto nas sessões de streaming e ao vivo. Sem perfil ativo, vale o contexto avulso abaixo.
+          </CardDescription>
+        </CardHeader>
         {error && (
-          <p role="alert" style={{ color: '#ffb6bd' }}>
+          <p role="alert" className="alert alert--error">
             {error}
           </p>
         )}
-        {notice && <p style={{ color: '#7ee2b8' }}>{notice}</p>}
+        {notice && (
+          <p role="status" className="alert alert--success">
+            {notice}
+          </p>
+        )}
         {loading ? (
-          <p>Carregando perfis…</p>
+          <p className="muted">Carregando perfis…</p>
         ) : profiles.length === 0 ? (
           <p className="muted">Nenhum perfil criado ainda.</p>
         ) : (
           profiles.map((p) => (
-            <article key={p.id} style={{ borderBottom: '1px solid #29394d', padding: '14px 0' }}>
-              <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
-                <div style={{ flex: 1, minWidth: 200 }}>
-                  <strong>{p.name}</strong>{' '}
-                  {activeId === p.id && <span className="demo">ATIVO</span>}
-                  <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>
-                    Idioma-alvo: {p.targetLang || 'pt-BR'} · Tom: {p.tone || 'neutral'}
-                    {p.context ? ` · ${p.context.length} caracteres de contexto` : ' · sem contexto'}
-                  </div>
+            <article key={p.id} className="list-row">
+              <div className="list-row__main">
+                <strong>{p.name}</strong>{' '}
+                {activeId === p.id && <Badge tone="brand">Ativo</Badge>}
+                <div className="muted">
+                  Idioma-alvo: {p.targetLang || 'pt-BR'} · Tom: {p.tone || 'neutral'}
+                  {p.context ? ` · ${p.context.length} caracteres de contexto` : ' · sem contexto'}
                 </div>
-                <button className="secondary" onClick={() => startEdit(p)}>
+              </div>
+              <div className="list-row__actions">
+                <Button variant="secondary" size="sm" onClick={() => startEdit(p)}>
                   Editar
-                </button>
-                <button className="secondary" disabled={activeId === p.id} onClick={() => applyProfile(p)}>
+                </Button>
+                <Button variant="secondary" size="sm" disabled={activeId === p.id} onClick={() => applyProfile(p)}>
                   {activeId === p.id ? 'Em uso' : 'Usar este perfil'}
-                </button>
-                <button className="secondary" onClick={() => void removeProfile(p.id)}>
+                </Button>
+                <Button variant="danger" size="sm" onClick={() => void removeProfile(p.id)}>
                   Excluir
-                </button>
+                </Button>
               </div>
             </article>
           ))
         )}
         {activeId && (
-          <p style={{ marginTop: 12 }}>
-            <button className="secondary" onClick={clearActiveProfile}>
+          <div className="card-actions">
+            <Button variant="ghost" size="sm" onClick={clearActiveProfile}>
               Limpar perfil ativo
-            </button>
-          </p>
+            </Button>
+          </div>
         )}
 
-        <form onSubmit={saveProfile} style={{ marginTop: 24, borderTop: '1px solid #29394d', paddingTop: 20 }}>
+        <form onSubmit={saveProfile} className="detail">
           <h3>{editingId ? 'Editar perfil' : 'Novo perfil'}</h3>
-          <label style={{ display: 'block', margin: '12px 0' }}>
-            Nome
-            <input
-              style={{ display: 'block', width: '100%', marginTop: 6 }}
-              value={form.name}
-              onChange={(e) => setForm({ ...form, name: e.target.value })}
-              placeholder="Ex.: Entrevista — Engenheiro de software"
-            />
-          </label>
-          <label style={{ display: 'block', margin: '12px 0' }}>
-            Contexto / CV
-            <textarea
-              style={{ display: 'block', width: '100%', minHeight: 140, marginTop: 6 }}
-              value={form.context}
-              onChange={(e) => setForm({ ...form, context: e.target.value })}
-              placeholder="Cole aqui seu currículo, portfólio e a descrição da vaga"
-            />
-          </label>
-          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-            <label style={{ display: 'block', margin: '12px 0' }}>
-              Idioma-alvo
-              <select
-                style={{ display: 'block', marginTop: 6 }}
-                value={form.targetLang}
-                onChange={(e) => setForm({ ...form, targetLang: e.target.value })}
-              >
-                <option value="pt-BR">Português (Brasil)</option>
-                <option value="en">English</option>
-                <option value="es">Español</option>
-              </select>
-            </label>
-            <label style={{ display: 'block', margin: '12px 0' }}>
-              Tom
-              <select
-                style={{ display: 'block', marginTop: 6 }}
-                value={form.tone}
-                onChange={(e) => setForm({ ...form, tone: e.target.value })}
-              >
-                {TONES.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <div style={{ display: 'flex', gap: 10, marginTop: 8 }}>
-            <button type="submit" disabled={saving}>
-              {saving ? 'Salvando…' : editingId ? 'Salvar alterações' : 'Criar perfil'}
-            </button>
-            {editingId && (
-              <button type="button" className="secondary" onClick={startCreate}>
-                Cancelar edição
-              </button>
-            )}
-            {!editingId && (
-              <button type="button" className="secondary" onClick={startCreate}>
-                Limpar formulário
-              </button>
-            )}
+          <div className="stack" style={{ marginTop: 12 }}>
+            <Field label="Nome">
+              <Input
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+                placeholder="Ex.: Entrevista — Engenheiro de software"
+              />
+            </Field>
+            <Field label="Contexto / CV">
+              <Textarea
+                style={{ minHeight: 140 }}
+                value={form.context}
+                onChange={(e) => setForm({ ...form, context: e.target.value })}
+                placeholder="Cole aqui seu currículo, portfólio e a descrição da vaga"
+              />
+            </Field>
+            <div className="form-grid">
+              <Field label="Idioma-alvo">
+                <Select
+                  value={form.targetLang}
+                  onChange={(e) => setForm({ ...form, targetLang: e.target.value })}
+                >
+                  <option value="pt-BR">Português (Brasil)</option>
+                  <option value="en">English</option>
+                  <option value="es">Español</option>
+                </Select>
+              </Field>
+              <Field label="Tom">
+                <Select value={form.tone} onChange={(e) => setForm({ ...form, tone: e.target.value })}>
+                  {TONES.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            </div>
+            <div className="card-actions">
+              <Button type="submit" disabled={saving}>
+                {saving ? 'Salvando…' : editingId ? 'Salvar alterações' : 'Criar perfil'}
+              </Button>
+              {editingId ? (
+                <Button type="button" variant="secondary" onClick={startCreate}>
+                  Cancelar edição
+                </Button>
+              ) : (
+                <Button type="button" variant="secondary" onClick={startCreate}>
+                  Limpar formulário
+                </Button>
+              )}
+            </div>
           </div>
         </form>
-      </section>
+      </Card>
 
-      <section className="panel" style={{ marginTop: 20 }}>
-        <h2>Documentos / CV</h2>
-        <p>Envie TXT, PDF ou DOCX. O conteúdo é dividido em chunks e usado como contexto nas respostas.</p>
-        <div className="inputrow" style={{ margin: '18px 0' }}>
-          <input
+      <Card>
+        <CardHeader>
+          <CardTitle>Documentos / CV</CardTitle>
+          <CardDescription>
+            Envie TXT, PDF ou DOCX. O conteúdo é dividido em chunks e usado como contexto nas respostas.
+            {usage
+              ? ` Limite do plano ${planName(usage.plan)}: ${usage.used.documents} de ${usage.limits.documents} documentos usados.`
+              : ''}
+          </CardDescription>
+        </CardHeader>
+        <div className="search-row">
+          <Input
             ref={fileRef}
             type="file"
             accept=".txt,.pdf,.docx"
             aria-label="Escolher documento"
             onChange={(e) => void onUpload(e.target.files?.[0])}
           />
-          <button disabled={uploading}>{uploading ? 'Enviando…' : 'Enviar documento'}</button>
+          <Button disabled={uploading}>{uploading ? 'Enviando…' : 'Enviar documento'}</Button>
         </div>
+        {usage && usage.used.documents >= usage.limits.documents && (
+          <p role="alert" className="alert alert--warning">
+            Você atingiu o limite de documentos do plano {planName(usage.plan)} ({usage.used.documents}/
+            {usage.limits.documents}). Exclua um documento ou faça upgrade para enviar outro.
+          </p>
+        )}
         {docsLoading ? (
-          <p>Carregando documentos…</p>
+          <p className="muted">Carregando documentos…</p>
         ) : documents.length === 0 ? (
           <p className="muted">Nenhum documento enviado.</p>
         ) : (
           documents.map((d) => (
-            <article key={d.id} style={{ borderBottom: '1px solid #29394d', padding: '12px 0' }}>
-              <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
-                <div style={{ flex: 1, minWidth: 200 }}>
-                  <strong>{d.name}</strong>
-                  <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>
-                    {typeof d.chunks === 'number' ? `${d.chunks} chunk(s)` : 'chunks não informados'}
-                    {typeof d.size === 'number' ? ` · ${(d.size / 1024).toFixed(1)} KB` : ''}
-                    {d.createdAt ? ` · ${formatDate(d.createdAt)}` : ''}
-                  </div>
+            <article key={d.id} className="list-row">
+              <div className="list-row__main">
+                <strong>{d.name}</strong>
+                <div className="muted">
+                  {typeof d.chunks === 'number' ? `${d.chunks} chunk(s)` : 'chunks não informados'}
+                  {typeof d.size === 'number' ? ` · ${(d.size / 1024).toFixed(1)} KB` : ''}
+                  {d.createdAt ? ` · ${formatDate(d.createdAt)}` : ''}
                 </div>
-                <button className="secondary" disabled={busyDocId === d.id} onClick={() => void removeDocument(d.id, d.name)}>
+              </div>
+              <div className="list-row__actions">
+                <Button variant="danger" size="sm" disabled={busyDocId === d.id} onClick={() => void removeDocument(d.id, d.name)}>
                   Excluir
-                </button>
+                </Button>
               </div>
             </article>
           ))
         )}
-      </section>
-    </>
+      </Card>
+    </div>
   );
 }

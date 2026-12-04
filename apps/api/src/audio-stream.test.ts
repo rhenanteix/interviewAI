@@ -1,12 +1,43 @@
 import { describe, expect, it, afterAll, afterEach, beforeAll, vi } from 'vitest';
 import Fastify from 'fastify';
+import type { FastifyInstance } from 'fastify';
 import websocketPlugin from '@fastify/websocket';
 import WebSocket from 'ws';
 import jwt from 'jsonwebtoken';
 import { EventEmitter } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { registerAudioStream } from './audio-stream.js';
 import { ProviderError } from './provider-errors.js';
 import type { LlmProvider } from './pipeline.js';
+import { createConsentRecord } from './lgpd.js';
+// Etapa 5 — limites de plano: semear minutos de áudio no contador para os
+// testes de bloqueio (o produtor real é o fechamento da sessão de áudio).
+import { recordUsage } from './billing.js';
+
+// Gate de consentimento (Etapa 2 do piloto): POST /v1/audio-ticket e a
+// conexão WS exigem aceite válido de captura de áudio. Os testes deste
+// arquivo concedem o aceite para o usuário de teste, num sidecar
+// temporário — sem tocar no consent.json do repo.
+delete process.env.DATABASE_URL;
+const consentDir = mkdtempSync(path.join(tmpdir(), 'interviewia-audio-consent-'));
+process.env.CONSENT_DATA_FILE = path.join(consentDir, 'consent.json');
+// Etapa 5 — /v1/audio-ticket valida limites de plano (billing): o Store
+// e o sidecar de billing também vão para um diretório temporário, para
+// os testes não lerem nem escreverem ./data/ do repo.
+const dataDir = mkdtempSync(path.join(tmpdir(), 'interviewia-audio-data-'));
+process.env.DATA_FILE = path.join(dataDir, 'local.json');
+process.env.BILLING_DATA_FILE = path.join(dataDir, 'billing.json');
+
+beforeAll(async () => {
+  await createConsentRecord('test-user-audio', {});
+});
+
+afterAll(() => {
+  rmSync(consentDir, { recursive: true, force: true });
+  rmSync(dataDir, { recursive: true, force: true });
+});
 
 const JWT_SECRET_TEST = '01234567890123456789012345678901';
 const DEEPGRAM_KEY_TEST = 'test-deepgram-key';
@@ -336,5 +367,73 @@ describe('WebSocket /v1/audio-stream (upstream Deepgram mockado)', () => {
     const closedIdx = events.findIndex((e) => e.type === 'audio_closed');
     expect(answerIdx).toBeGreaterThanOrEqual(0);
     expect(answerIdx).toBeLessThan(closedIdx);
+  });
+
+  // Etapa 5 — limites de plano no fluxo de áudio real. Usuário separado
+  // ('test-user-audio-limits'): os 30 min semeados aqui não podem vazar
+  // para os testes acima, que usam 'test-user-audio'.
+  const LIMITS_USER = 'test-user-audio-limits';
+
+  async function issueAudioTicketFor(app: FastifyInstance, userId: string): Promise<string> {
+    const accessToken = jwt.sign({ sub: userId }, JWT_SECRET_TEST, { expiresIn: '15m' });
+    const res = await app.inject({
+      method: 'POST',
+      url: '/v1/audio-ticket',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: { source_lang: 'multi' },
+    });
+    expect(res.statusCode).toBe(200);
+    return (res.json() as { ticket: string }).ticket;
+  }
+
+  it('ticket bloqueado com 402 quando os minutos de áudio do plano estouram', async () => {
+    await createConsentRecord(LIMITS_USER, {});
+    await recordUsage(LIMITS_USER, 'audioMinutes', 30);
+    const app = Fastify({ logger: false });
+    await app.register(websocketPlugin);
+    registerAudioStream(app, { provider: buildMockLlm() as unknown as LlmProvider });
+    openedApps.push(app);
+    const accessToken = jwt.sign({ sub: LIMITS_USER }, JWT_SECRET_TEST, { expiresIn: '15m' });
+    const res = await app.inject({
+      method: 'POST',
+      url: '/v1/audio-ticket',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: { source_lang: 'multi' },
+    });
+    expect(res.statusCode).toBe(402);
+    expect(res.json()).toMatchObject({
+      error: 'PLAN_LIMIT_EXCEEDED',
+      code: 'PLAN_LIMIT_EXCEEDED',
+      plan: 'free',
+      kind: 'audioMinutes',
+      limit: 30,
+      used: 30,
+    });
+  });
+
+  it('/v1/audio-stream recusa a conexão (1008) quando os minutos acabam entre o ticket e a conexão', async () => {
+    const userId = 'test-user-audio-limits-2';
+    await createConsentRecord(userId, {});
+    const llm = buildMockLlm();
+    const upstreams: FakeUpstream[] = [];
+    const { app, wsUrl } = await buildAudioApp(
+      llm as unknown as LlmProvider,
+      buildMockConnect(upstreams),
+    );
+    const ticket = await issueAudioTicketFor(app, userId);
+    // Minutos esgotados depois da emissão do ticket.
+    await recordUsage(userId, 'audioMinutes', 30);
+    const ws = new WebSocket(`${wsUrl}?ticket=${ticket}`);
+    openedSockets.push(ws);
+    const closed = new Promise<number>((resolve) => {
+      ws.on('close', (code) => resolve(code));
+    });
+    expect(await Promise.race([
+      closed,
+      new Promise<number>((_resolve, reject) =>
+        setTimeout(() => reject(new Error('conexão não foi recusada')), 3000),
+      ),
+    ])).toBe(1008);
+    expect(upstreams.length).toBe(0);
   });
 });

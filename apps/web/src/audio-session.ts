@@ -1,4 +1,4 @@
-import {authenticatedFetch,socketUrl} from './api';
+import {authenticatedFetch,socketUrl,ensureAudioConsent} from './api';
 
 export type SessionPhase='idle'|'preparing'|'connecting'|'listening'|'stopping'|'error';
 export type SessionOptions={source:'mic'|'tab';deviceId:string;sourceLanguage:string;targetLanguage:string;mode:'assist'|'translate'};
@@ -10,6 +10,7 @@ export type SessionUpdate={
 const errors:Record<string,string>={
  DEEPGRAM_NOT_CONFIGURED:'Configure DEEPGRAM_API_KEY no servidor e reinicie a API para transcrever.',
  LOGIN_REQUIRED:'Sua sessão expirou. Saia da conta e entre novamente.',
+ CONSENT_REQUIRED:'Você ainda não aceitou a política atual de captura de áudio. Aceite-a no painel de transcrição ao vivo antes de iniciar a captura.',
  NotAllowedError:'Permissão negada. Libere o microfone nas configurações do navegador e tente novamente.',
  NotFoundError:'Nenhum microfone foi encontrado. Conecte um microfone e tente novamente.',
  NotReadableError:'Não foi possível abrir o microfone. Verifique se outro aplicativo está usando o dispositivo.',
@@ -50,6 +51,9 @@ export class AudioSession {
    if(!window.isSecureContext||!navigator.mediaDevices)throw Error('Abra o app em localhost ou HTTPS para permitir a captura de áudio.');
    if(!window.AudioContext)throw Error('Este navegador não oferece captura de áudio compatível. Use uma versão atual do Chrome ou Edge.');
    if(options.source==='tab'&&!navigator.mediaDevices.getDisplayMedia)throw Error('Este navegador não permite compartilhar áudio de abas. Use o microfone ou abra no Chrome.');
+   // Gate de consentimento (Etapa 2 do piloto): verifica na API antes de
+   // pedir o microfone ou a tela — sem aceite válido, nada é capturado.
+   await ensureAudioConsent();
    this.context=new AudioContext({latencyHint:'interactive'});
    // Resume directly from the click, before permission/network awaits.
    void this.context.resume().catch(()=>{});

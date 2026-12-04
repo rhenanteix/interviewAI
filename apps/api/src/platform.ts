@@ -1,4 +1,4 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply } from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import bcrypt from 'bcryptjs';
@@ -14,7 +14,7 @@ import { retrieveRelevant, chunkText, embedChunks, embedQuery } from './rag.js';
 // Fase 4 — billing/LGPD: as rotas de cobrança e consentimento vivem em
 // billing.ts e lgpd.ts; a plataforma só importa os helpers de export e
 // de exclusão de dados (para GET /api/v1/export e DELETE /api/v1/me).
-import { getSubscriptionForExport, getUsageSummary, deleteBillingData } from './billing.js';
+import { getSubscriptionForExport, getUsageSummary, deleteBillingData, checkPlanLimit, planLimitExceededBody } from './billing.js';
 import { listConsents, deleteConsentData } from './lgpd.js';
 
 // Fase 1 — platform sobre Store (JsonStore ou DbStore via createStore()).
@@ -211,6 +211,13 @@ export async function registerPlatform(app: FastifyInstance) {
   });
 
   app.post('/api/v1/documents', schema('Upload PDF DOCX or TXT'), async (req, reply: any) => {
+    // Etapa 5 — limite de documentos do plano, ANTES do upload: o plano
+    // free permite 3 documentos; o 4º é bloqueado com 402
+    // PLAN_LIMIT_EXCEEDED (o caso que falhava no CI). A contagem usa o
+    // Store da plataforma (o mesmo que persiste o upload), não uma
+    // releitura do arquivo — ver getUsageSummary em billing.ts.
+    const limitCheck = await checkPlanLimit(actor(req).id, 'documents', 1, store);
+    if (!limitCheck.allowed) return reply.code(402).send(planLimitExceededBody(limitCheck));
     const f = await req.file();
     if (!f) return reply.code(400).send({ error: 'FILE_REQUIRED' });
     const data = await f.toBuffer();
@@ -328,7 +335,12 @@ export async function registerPlatform(app: FastifyInstance) {
     return s;
   });
 
-  app.post('/api/v1/sessions', schema('Create session'), async (req) => {
+  app.post('/api/v1/sessions', schema('Create session'), async (req, reply: FastifyReply) => {
+    // Etapa 5 — limite de sessões do plano, ANTES de criar: o plano free
+    // permite 5 sessões/mês; acima disso, 402 PLAN_LIMIT_EXCEEDED. A
+    // sessão criada é o próprio registro de uso (contada ao vivo).
+    const limitCheck = await checkPlanLimit(actor(req).id, 'sessions', 1, store);
+    if (!limitCheck.allowed) return reply.code(402).send(planLimitExceededBody(limitCheck));
     const x = { id: randomUUID(), userId: actor(req).id, startedAt: new Date().toISOString(), turns: [], ...((req.body || {}) as object) };
     return store.createSession(x);
   });
@@ -387,9 +399,19 @@ export async function registerPlatform(app: FastifyInstance) {
     return { invited: true };
   });
 
+  // Etapa 5 — medição real (antes: minutesBilled: 0 fixo): sessões e
+  // documentos contados ao vivo no Store; minutos de áudio medidos dos
+  // bytes recebidos nas sessões de streaming (recordAudioMinutes).
   app.get('/api/v1/usage', schema('Usage overview'), async (req) => {
-    const sessions = await store.listSessions(actor(req).id);
-    return { sessions: sessions.length, minutesBilled: 0, mode: 'mock-metering' };
+    const usage = await getUsageSummary(actor(req).id, store);
+    return {
+      sessions: usage.used.sessions,
+      minutesBilled: usage.used.audioMinutes,
+      documents: usage.used.documents,
+      plan: usage.plan,
+      period: usage.period,
+      mode: 'metering',
+    };
   });
 
   // Fase 4 — as rotas de billing (plans/checkout/webhook/subscription)

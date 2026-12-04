@@ -1,9 +1,30 @@
+/**
+ * InterviewIA — extensão (página de opções).
+ *
+ * Mesmo alinhamento mínimo do redesign que `sidepanel.css`: tokens do
+ * tema escuro de `packages/ui/src/tokens.css` copiados como variáveis
+ * `--ia-*`. Só valores mudaram; nenhum campo ou comportamento foi tocado.
+ */
+:root {
+  --ia-font-sans: Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --ia-color-bg: #0b111e;
+  --ia-color-surface: #111b2b;
+  --ia-color-border: #29394d;
+  --ia-color-text: #ecf4ff;
+  --ia-color-text-muted: #9daec2;
+  --ia-color-accent: #4ee0b4;
+  --ia-color-accent-strong: #6ee7b7;
+  --ia-color-accent-contrast: #06251e;
+  --ia-color-accent-soft: #122a34;
+  --ia-color-success: #4ade80;
+  --ia-radius-md: 0.625rem;
+}
 * { box-sizing: border-box; }
-body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; margin: 0; padding: 16px; background: #0b0c10; color: #eaeaea; max-width: 520px; }
-h1 { margin: 0 0 16px; font-size: 20px; letter-spacing: 0.4px; }
+body { font-family: var(--ia-font-sans); margin: 0; padding: 16px; background: var(--ia-color-bg); color: var(--ia-color-text); max-width: 520px; }
+h1 { margin: 0 0 16px; font-size: 20px; letter-spacing: -0.02em; }
 form { display: grid; gap: 12px; }
-label { display: flex; flex-direction: column; gap: 6px; font-size: 14px; color: #e5e7eb; }
-input, select { background: #111827; border: 1px solid #374151; color: #e5e7eb; padding: 8px 10px; border-radius: 6px; font: inherit; font-size: 14px; }
-button { cursor: pointer; border: 1px solid #374151; background: #1f2937; color: #e5e7eb; padding: 8px 14px; border-radius: 6px; font: inherit; font-size: 14px; width: fit-content; }
-button:hover { background: #374151; }
-#msg { font-size: 13px; color: #bbf7d0; margin-top: 8px; min-height: 20px; }
+label { display: flex; flex-direction: column; gap: 6px; font-size: 14px; color: var(--ia-color-text); }
+input, select { background: var(--ia-color-surface); border: 1px solid var(--ia-color-border); color: var(--ia-color-text); padding: 8px 10px; border-radius: var(--ia-radius-md); font: inherit; font-size: 14px; }
+button { cursor: pointer; border: 1px solid var(--ia-color-border); background: var(--ia-color-surface); color: var(--ia-color-text); padding: 8px 14px; border-radius: var(--ia-radius-md); font: inherit; font-size: 14px; width: fit-content; }
+button:hover { background: var(--ia-color-accent-soft); }
+#msg { font-size: 13px; color: var(--ia-color-success); margin-top: 8px; min-height: 20px; }

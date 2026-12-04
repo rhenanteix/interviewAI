@@ -1,11 +1,13 @@
 import './sidepanel.css';
 import { captureStart, captureStop } from '@interviewia/shared';
+import { checkAudioConsent, registerAudioConsent } from './consent.js';
 
 const CONSENT_KEY = 'interviewia_consent_v1';
 const LAST_ANSWER_KEY = 'interviewia_last_answer_v1';
 
 const btnConsentAccept = document.querySelector<HTMLButtonElement>('#btnConsentAccept')!;
 const consentModal = document.getElementById('consentModal')!;
+const consentErrorEl = document.querySelector<HTMLElement>('#consentError')!;
 const app = document.getElementById('app')!;
 const btnStart = document.querySelector<HTMLButtonElement>('#btnStart')!;
 const btnStop = document.querySelector<HTMLButtonElement>('#btnStop')!;
@@ -20,6 +22,7 @@ const levelValue = document.querySelector<HTMLElement>('#levelValue')!;
 const latStt = document.querySelector<HTMLElement>('#latStt')!;
 const latTrans = document.querySelector<HTMLElement>('#latTrans')!;
 const latTotal = document.querySelector<HTMLElement>('#latTotal')!;
+const sessionMetricsEl = document.getElementById('sessionMetrics')!;
 const capturingIndicator = document.getElementById('capturingIndicator')!;
 const demoBadge = document.getElementById('demoBadge')!;
 const errorBox = document.getElementById('errorBox')!;
@@ -38,7 +41,7 @@ let ultimoFalante: number | null = null;
 // memória e em chrome.storage.local para sobreviver à reconexão do
 // WebSocket e à reabertura do painel — reconectar nunca a apaga. Só o
 // botão "Apagar dados locais" ou uma nova sugestão a substituem.
-type Sugestao = { text: string; speaker?: number; latency_ms?: number; id?: number; lang?: string };
+type Sugestao = { text: string; speaker?: number; latency_ms?: number; id?: number; lang?: string; sources?: Array<{ kind?: string; label?: string; quote?: string }>; coverage?: string; verified?: boolean; caution?: string };
 let ultimaSugestao: Sugestao | null = null;
 
 function mostrarSugestao(sugestao: Sugestao): void {
@@ -49,6 +52,11 @@ function mostrarSugestao(sugestao: Sugestao): void {
   if (typeof sugestao.speaker === 'number') partes.push(`Pergunta de Pessoa ${sugestao.speaker + 1}`);
   if (typeof sugestao.latency_ms === 'number') partes.push(`${sugestao.latency_ms} ms`);
   if (sugestao.lang) partes.push(sugestao.lang);
+  // Etapa 4 — fonte da sugestão: trecho do perfil que a fundamenta, ou
+  // o aviso de que não há fonte no perfil (não verificada).
+  if (sugestao.verified === false) partes.push('Não verificado no perfil');
+  else if (sugestao.sources?.length) partes.push(`Fonte: ${sugestao.sources.map((s) => s.quote ?? s.label ?? '').filter(Boolean).join(' ')}`);
+  if (sugestao.caution) partes.push(`cautela: ${sugestao.caution}`);
   suggestionMetaEl.textContent = partes.join(' · ');
   suggestionMetaEl.classList.toggle('escondido', partes.length === 0);
   btnCopySuggestion.classList.remove('escondido');
@@ -117,6 +125,9 @@ function mensagemAmigavel(mensagem: string): string {
   if (/LLM_NOT_CONFIGURED|ANTHROPIC/i.test(mensagem)) {
     return 'Sem chave Anthropic configurada no servidor: as respostas estão em modo demo (simuladas). Configure ANTHROPIC_API_KEY no backend para respostas reais.';
   }
+  if (/CONSENT_REQUIRED/.test(mensagem)) {
+    return 'O consentimento de captura não foi confirmado na API. Aceite a captura de áudio no painel da extensão (o aceite é registrado na API) e tente novamente.';
+  }
   if (/LOGIN_REQUIRED|401/.test(mensagem)) {
     return 'Sua sessão expirou. Entre novamente no console web e tente de novo.';
   }
@@ -160,6 +171,21 @@ function atualizarLatencia(stt: number | null, trans: number | null, total: numb
   latTotal.textContent = total != null ? String(total) : '—';
 }
 
+// Etapa 3 — relatório da sessão (evento `session_metrics`): p50/p95,
+// falhas, reconexões e áudio perdido. Só números e códigos — o relatório
+// não traz transcrição, tradução ou áudio.
+function mostrarMetricasSessao(mensagem: unknown): void {
+  const m = (mensagem as { metrics?: { metrics?: Record<string, unknown> } }).metrics?.metrics as
+    | { turns?: number; stt?: { p50?: number }; translation?: { p50?: number }; answer?: { p50?: number }; total?: { p50?: number }; reconnects?: number; audioLostBytes?: number; failures?: Record<string, number>; demo?: boolean }
+    | undefined;
+  if (!m) return;
+  const falhas = Object.entries(m.failures ?? {}).map(([c, n]) => `${c}=${n}`).join(', ') || 'nenhuma';
+  sessionMetricsEl.textContent =
+    `Sessão: ${m.turns ?? 0} turnos · p50 STT ${m.stt?.p50 ?? '—'} ms · tradução ${m.translation?.p50 ?? '—'} ms · resposta ${m.answer?.p50 ?? '—'} ms · total ${m.total?.p50 ?? '—'} ms · reconexões ${m.reconnects ?? 0} · áudio perdido ${m.audioLostBytes ?? 0} bytes · falhas: ${falhas}` +
+    (m.demo ? ' · modo demo: latências simuladas, não valem como reais.' : '');
+  sessionMetricsEl.classList.remove('escondido');
+}
+
 function mostrarCapturando(mostrar: boolean): void {
   capturingIndicator.classList.toggle('escondido', !mostrar);
 }
@@ -190,7 +216,7 @@ async function gravarConsentimento(): Promise<void> {
 }
 
 function limparDadosLocais(): void {
-  chrome.storage.local.remove(['apiUrl', 'sourceLang', 'targetLang', CONSENT_KEY, LAST_ANSWER_KEY]).catch(() => {});
+  chrome.storage.local.remove(['apiUrl', 'apiToken', 'sourceLang', 'targetLang', CONSENT_KEY, LAST_ANSWER_KEY]).catch(() => {});
   localStorage.clear();
   limparErro();
   limparSugestao();
@@ -216,6 +242,17 @@ async function verificarModoDemo(): Promise<void> {
 }
 
 btnConsentAccept.addEventListener('click', async () => {
+  // O aceite local sozinho não basta (Etapa 2 do piloto): ele precisa
+  // ser registrado na API. Sem o registro, o modal fica aberto e a
+  // captura continua bloqueada.
+  consentErrorEl.textContent = '';
+  consentErrorEl.classList.add('escondido');
+  const registered = await registerAudioConsent();
+  if (!registered.ok) {
+    consentErrorEl.textContent = registered.message ?? 'Não foi possível registrar o consentimento na API.';
+    consentErrorEl.classList.remove('escondido');
+    return;
+  }
   await gravarConsentimento();
   consentModal.style.display = 'none';
   app.style.display = '';
@@ -231,6 +268,17 @@ btnStart.addEventListener('click', async () => {
     return;
   }
   limparErro();
+  // Confirmação na API antes de qualquer tabCapture (Etapa 2): o
+  // booleano local sozinho não basta.
+  const confirmed = await checkAudioConsent();
+  if (!confirmed.ok) {
+    mostrarErro(confirmed.message);
+    if (confirmed.reason === 'not-granted' || confirmed.reason === 'stale-version') {
+      consentModal.style.display = 'flex';
+      app.style.display = 'none';
+    }
+    return;
+  }
   const abas = await chrome.tabs.query({ active: true, currentWindow: true });
   const tabId = abas[0]?.id;
   if (tabId === undefined) {
@@ -351,12 +399,16 @@ chrome.runtime.onMessage.addListener((mensagem: unknown) => {
     }
     return true;
   }
+  if ((mensagem as { type?: string }).type === 'session_metrics') {
+    mostrarMetricasSessao(mensagem);
+    return true;
+  }
   if ((mensagem as { type?: string }).type === 'answer') {
     // Sugestão de resposta (Fase 4): evento 'answer' do /v1/stream, no
     // mesmo formato do console web. Exibe na área dedicada; a sugestão
     // anterior é substituída, nunca apagada por reconexão — o offscreen
     // reconecta sozinho e este painel não limpa a área nesse caso.
-    const m = mensagem as { text?: string; id?: number; latency_ms?: number; speaker?: number; lang?: string };
+    const m = mensagem as { text?: string; id?: number; latency_ms?: number; speaker?: number; lang?: string; sources?: Array<{ kind?: string; label?: string; quote?: string }>; coverage?: string; verified?: boolean; caution?: string };
     if (m.text) {
       const rotulo = rotuloFalante(mensagem);
       atualizarFalanteAtual(rotulo);
@@ -366,6 +418,10 @@ chrome.runtime.onMessage.addListener((mensagem: unknown) => {
         ...(typeof m.latency_ms === 'number' ? { latency_ms: m.latency_ms } : {}),
         ...(typeof m.id === 'number' ? { id: m.id } : {}),
         ...(typeof m.lang === 'string' ? { lang: m.lang } : {}),
+        ...(Array.isArray(m.sources) ? { sources: m.sources } : {}),
+        ...(typeof m.coverage === 'string' ? { coverage: m.coverage } : {}),
+        ...(typeof m.verified === 'boolean' ? { verified: m.verified } : {}),
+        ...(typeof m.caution === 'string' ? { caution: m.caution } : {}),
       };
       mostrarSugestao(sugestao);
       void salvarSugestao(sugestao);
@@ -382,6 +438,18 @@ chrome.runtime.onMessage.addListener((mensagem: unknown) => {
     app.style.display = '';
     botoes();
     setConnectionState('disconnected');
+    // Verificação em segundo plano: se a API diz que não há aceite
+    // válido, reabre o modal para aceitar de novo (o booleano local
+    // sozinho não basta). Sem token, ou com a API fora do ar, o bloqueio
+    // acontece no Iniciar, com mensagem clara.
+    void checkAudioConsent()
+      .then((check) => {
+        if (!check.ok && (check.reason === 'not-granted' || check.reason === 'stale-version')) {
+          consentModal.style.display = 'flex';
+          app.style.display = 'none';
+        }
+      })
+      .catch(() => {});
   } else {
     consentModal.style.display = 'flex';
     app.style.display = 'none';

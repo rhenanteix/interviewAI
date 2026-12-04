@@ -7,11 +7,11 @@ O InterviewIA é um copiloto multilíngue em tempo real para entrevistas, reuni�
 [![Licença: MIT](https://img.shields.io/badge/Licen%C3%A7a-MIT-green.svg)](LICENSE)
 [![Status: 0.1.x](https://img.shields.io/badge/Status-0.1.x%20em%20desenvolvimento-yellow.svg)](docs/DEV-PLAN.md)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-blue.svg)](https://www.typescriptlang.org/)
-[![Testes: 167 passando](https://img.shields.io/badge/Testes-167%20passando-brightgreen.svg)](docs/DEV-PLAN.md)
+[![Testes: 257 passando](https://img.shields.io/badge/Testes-257%20passando-brightgreen.svg)](docs/DEV-PLAN.md)
 
-![Landing do InterviewIA](docs/images/hero.png)
+![Landing do InterviewIA (novo visual)](docs/images/hero-redesign.png)
 
-> **Status:** desenvolvimento inicial (`0.1.x`). Não é um SaaS de produção. As **Fases 1–4 estão concluídas e verificadas** — banco com pgvector, provedores reais prontos, RAG, cobrança (mock), LGPD, deploy e CI — com **167 testes passando**. Áudio real e cobrança real dependem de chaves de provedor (veja abaixo).
+> **Status:** desenvolvimento inicial (`0.1.x`). Não é um SaaS de produção. As **Fases 1–4 estão concluídas e verificadas** — banco com pgvector, provedores reais prontos, RAG, cobrança (mock), LGPD, deploy e CI — com **257 testes passando** (API 139, landing 9, web 10, providers 73, shared 7, ui 19). O **piloto controlado EN→PT-BR** (consentimento, métricas por turno, cautela e limites de plano) está implementado e coberto por testes automatizados — ver abaixo. Áudio real e cobrança real dependem de chaves de provedor (veja abaixo). Landing e console foram redesenhados em 2026-12-04 (ver [Redesign](#redesign--novo-visual-2026-12-04)).
 
 ---
 
@@ -33,23 +33,76 @@ As imagens abaixo são **capturas reais** do produto rodando localmente em modo 
 
 ### Sessão ao vivo: pergunta em inglês, tradução e sugestão em português
 
-![Sessão ao vivo no console: transcrição, tradução e sugestão de resposta](docs/images/live-session.png)
+![Sessão ao vivo no console redesenhado: transcrição, tradução e sugestão de resposta](docs/images/live-redesign.png)
 
-*Console web, visão “Ao vivo”: o entrevistador pergunta “What is your experience?”, a tradução aparece em português e o assistente sugere uma resposta em inglês, citando o contexto do perfil.*
+*Console web redesenhado, visão “Ao vivo”: transcrição, tradução e sugestão em 3 cards, com o selo “IA demonstrativa ou não configurada” do modo demo. Nesta captura não há fala — os painéis aguardam o primeiro turno.*
 
-### Console de streaming: captura de áudio em tempo real
+### Console: dashboard com plano e uso do mês
 
-![Console de streaming de áudio](docs/images/console.png)
+![Dashboard do console redesenhado](docs/images/console-redesign.png)
 
-*Streaming via WebSocket (Deepgram nova-3): escolha o idioma de destino, o modo (tradução + sugestão ou só tradução) e a fonte de áudio — microfone ou aba/tela compartilhada.*
+*Dashboard do console redesenhado: plano atual (Free), uso do mês (sessões, minutos de áudio, documentos e agentes) com os limites do plano, últimas sessões e “Como funciona” em 3 passos — com login real e API em modo demo.*
 
 ### Extensão do Chrome: legendas ao lado da reunião
 
 <img src="docs/images/extension.png" alt="Painel lateral da extensão do Chrome" width="420">
 
-*Painel lateral da extensão (MV3): captura o áudio da aba, mostra a legenda original, a tradução ao vivo e a sugestão de resposta — com consentimento obrigatório no primeiro uso e botão “Apagar dados locais”.*
+*Painel lateral da extensão (MV3): captura o áudio da aba, mostra a legenda original, a tradução ao vivo e a sugestão de resposta — com consentimento obrigatório no primeiro uso e botão “Apagar dados locais”. A captura acima é do visual anterior; o painel foi realinhado aos tokens do design system no redesign (cores, fonte e raios), sem mudar o fluxo.*
 
 ---
+
+## Redesign — novo visual (2026-12-04)
+
+Landing e console foram reconstruídos sobre um design system próprio
+(`packages/ui`: tokens, `Button`, `Card`, `Badge`, `Field`, componentes
+de formulário) — tema claro por padrão, com superfícies escuras onde
+faz sentido (sidebar do console, login, demo do hero). A extensão
+Chrome ganhou o mesmo alinhamento visual mínimo (cores, fonte Inter e
+raios dos tokens escuros). **Nada de backend mudou**: contratos de API,
+modo demo sem chaves, consentimento LGPD, limites de plano e o fluxo do
+piloto EN→PT-BR continuam os mesmos. Detalhes, decisões e pendências em
+[`docs/REDESIGN.md`](docs/REDESIGN.md).
+
+O que mudou, em resumo:
+
+- **Landing** — hero claro com a demonstração EN→PT-BR refeita (4 passos
+  que avançam sozinhos, com reproduzir/pausar), seções de recursos,
+  como funciona, planos, LGPD e FAQ; o copy não promete mais
+  integrações com Meet/Zoom/Teams nem microfone virtual.
+- **Console** — Dashboard como tela inicial (plano, uso do mês com
+  alerta a partir de 80%, últimas sessões, início da sessão ao vivo em
+  1 clique), sessão ao vivo em 3 cards com métricas p50/p95, tela de
+  Plano e Privacidade (consentimento LGPD + plano/uso) e erro 402 com
+  a mensagem do backend.
+- **Extensão** — painel lateral e opções com as cores do tema escuro do
+  design system; fluxo intacto (consentimento via API, Bearer no
+  offscreen, captura/reconexão).
+
+### Rodar landing + console em demo
+
+```bash
+npm install
+cp .env.example .env   # preencha JWT_SECRET (mínimo de 32 caracteres)
+npm run dev            # API :3001, console :5174, landing :5173
+```
+
+Sem nenhuma chave, tudo roda em **modo demo**: a landing está em
+http://localhost:5173 e o console em http://localhost:5173/app/
+(ou direto em http://localhost:5174/app/). Crie uma conta no console
+(login/registro), aceite o consentimento de captura e inicie uma
+sessão ao vivo — transcrição, tradução e sugestão são simuladas e
+trazem o prefixo `[DEMO]`. Para ver só os frontends construídos
+(sem `npm run dev`):
+
+```bash
+npm run build
+npx vite preview --port 5173 --strictPort   # em apps/landing
+npx vite preview --port 5174 --strictPort   # em apps/web (base /app/)
+```
+
+com a API rodando em demo (`DATA_FILE` temporário + `JWT_SECRET`
+descartável bastam; veja `docs/REDESIGN.md` §6 para o passo a passo
+usado nas capturas).
 
 ## Principais recursos
 
@@ -69,6 +122,42 @@ As imagens abaixo são **capturas reais** do produto rodando localmente em modo 
 - **Microfone virtual** — não implementado (o áudio vai para a API, não para um dispositivo virtual).
 - **App desktop completo** — só um scaffold; o produto hoje é web + extensão.
 - **TTS próprio** — só a leitura da sugestão com as vozes do navegador.
+
+## Piloto controlado EN→PT-BR
+
+Escopo do piloto: entrevista em inglês, transcrição em EN, tradução para
+PT-BR e sugestão curta de resposta em EN, baseada no CV/contexto do
+candidato. O roteiro completo (automatizado + manual) está em
+[`docs/PILOT_CHECKLIST.md`](docs/PILOT_CHECKLIST.md).
+
+- **Consentimento obrigatório e verificado na API** — sem aceite válido da
+  política atual de captura de áudio (`POST /api/v1/consent/audio`), a API
+  não cria sessão (`POST /v1/session` → 403), não emite ticket
+  (`POST /v1/audio-ticket` → 403) e recusa a conexão WebSocket (1008).
+  Revogar o consentimento encerra a sessão ativa (`CONSENT_REVOKED`).
+- **Modo demo claramente identificado** — sem `DEEPGRAM_API_KEY` /
+  `ANTHROPIC_API_KEY`, `/health` responde `mode: demo` e
+  `providers.demo: true`; transcrição/tradução/sugestão são simuladas e as
+  respostas trazem o prefixo `[DEMO]`. As latências do modo demo são
+  simuladas e **não** valem como reais.
+- **Métricas por turno** — STT, tradução, resposta e total por turno, com
+  p50/p95, falhas, reconexões e áudio perdido, no evento `session_metrics`
+  (sem transcrição, tradução ou áudio no relatório).
+- **Níveis de cautela** — `strict` (padrão), `balanced` e `loose`: sem
+  fonte no perfil/documento, a sugestão diz que a informação não está no
+  perfil (`verified: false`, `sources: []`), em vez de inventar.
+- **Limites de plano aplicados** — sessões/mês, minutos de áudio/mês e
+  documentos são validados antes de criar a sessão, emitir o ticket de
+  áudio e aceitar a conexão WebSocket; sem saldo, a API responde
+  `402 PLAN_LIMIT_EXCEEDED`. Os minutos de áudio são medidos dos bytes
+  de áudio de fato recebidos (minuto iniciado conta como consumido) e
+  `GET /api/v1/usage` devolve os números reais.
+- **O que NÃO funciona ainda no piloto** — áudio real de ponta a ponta com
+  chaves (Deepgram/Anthropic) não foi verificado; a extensão não foi
+  testada num Chrome real; não há HTTPS/TLS em produção validado; a
+  latência de STT por turno não é medida no `/v1/audio-stream` (o
+  Deepgram não expõe o instante por utterance). Esses itens continuam
+  manuais no checklist do piloto.
 
 ---
 
@@ -141,6 +230,15 @@ Todas as chaves vão no `.env` (veja `.env.example`) — **nunca** em código ne
 
 Sem `STRIPE_SECRET_KEY`, o checkout responde em modo mock e **nenhuma cobrança real acontece**. Com a chave e os price IDs (`STRIPE_PRICE_PRO`, `STRIPE_PRICE_TEAMS`), cria uma Checkout Session real. O webhook verifica a assinatura HMAC SHA-256 com `STRIPE_WEBHOOK_SECRET`. Consulte `GET /api/v1/billing/plans`, `/billing/subscription` e `/billing/usage` — e `POST /api/v1/billing/usage/check`, que retorna `402 PLAN_LIMIT_EXCEEDED` quando o plano estoura.
 
+Os limites não são só consulta: são **aplicados** antes de criar sessão
+(`POST /api/v1/sessions`, `POST /v1/session`), antes de emitir o ticket
+de áudio (`POST /v1/audio-ticket`) e na aceitação das conexões
+WebSocket (`/v1/stream`, `/v1/audio-stream`) — sem saldo, `402
+PLAN_LIMIT_EXCEEDED` com `plan`, `kind`, `limit` e `used`. O upload de
+documentos também é bloqueado quando o limite do plano é atingido (o
+plano free permite 3 documentos). Só a assinatura `active`/`trialing`
+vale como plano pago: `pending`, `past_due` e `canceled` voltam ao free.
+
 ---
 
 ## Privacidade e LGPD
@@ -193,8 +291,9 @@ Detalhes em [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 | Diarização (falante/confiança por turno) | ⚠️ Real com Deepgram; mock sem chave |
 | Auth JWT + refresh com rotação | ✅ |
 | Persistência PostgreSQL/pgvector | ✅ (fallback automático para JSON) |
-| Cobrança Stripe (mock / real) | ⚠️ |
-| Consentimento, exportação e exclusão (LGPD) | ✅ |
+| Cobrança Stripe (mock / real) | ⚠️ Mock sem chave; limites de plano aplicados nas rotas (402) |
+| Consentimento, exportação e exclusão (LGPD) | ✅ (gate verificado na API; revogação encerra a sessão) |
+| Piloto EN→PT-BR (métricas por turno, cautela, limites) | ✅ Testes automatizados; áudio real e Chrome real manuais (ver `docs/PILOT_CHECKLIST.md`) |
 | Microfone virtual | ❌ Não implementado |
 | App desktop | ⚠️ Só scaffold |
 
@@ -222,7 +321,7 @@ curl -s http://localhost/health
 ```bash
 npm run typecheck
 npm run lint
-npm test        # 167 testes (api 87, providers 73, shared 7)
+npm test        # 257 testes (api 139, landing 9, web 10, providers 73, shared 7, ui 19)
 npm run build
 ```
 

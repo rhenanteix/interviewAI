@@ -10,6 +10,7 @@ const WS_BACKOFF_MAX = 30000;
 const WS_IDLE_TIMEOUT_MS = 30000;
 
 let apiBaseUrl = 'http://localhost:3001';
+let apiToken = '';
 
 function status(texto: string): void {
   void chrome.runtime.sendMessage({ type: 'status', text: texto }).catch(() => {});
@@ -31,8 +32,9 @@ function setConnectionState(state: string): void {
 
 async function carregarConfiguracao(): Promise<void> {
   try {
-    const itens = await chrome.storage.local.get(['apiUrl']);
+    const itens = await chrome.storage.local.get(['apiUrl', 'apiToken']);
     if (itens.apiUrl) apiBaseUrl = String(itens.apiUrl);
+    if (itens.apiToken) apiToken = String(itens.apiToken);
   } catch {
     // usar padrão
   }
@@ -42,7 +44,13 @@ async function obterTokenSessao(): Promise<string> {
   const res = await fetch(`${apiBaseUrl}/v1/session`, {
     method: 'POST',
     body: '{}',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      // Correção do achado da auditoria (§6.1): a sessão exige Bearer;
+      // sem ele a API responde 401 LOGIN_REQUIRED e o offscreen entrava
+      // em loop de reconexão sem nunca transcrever.
+      ...(apiToken ? { Authorization: `Bearer ${apiToken}` } : {}),
+    },
   });
   if (!res.ok) throw new Error(`Falha ao criar sessão: ${res.status}`);
   const body = await res.json();
@@ -76,7 +84,15 @@ async function conectarWs(): Promise<void> {
     const url = `${apiBaseUrl.replace(/^http/, 'ws')}/v1/stream?token=${encodeURIComponent(token)}`;
     abrirWebSocket(url);
   } catch (e) {
-    erro(`Não foi possível obter token de sessão: ${e instanceof Error ? e.message : String(e)}`);
+    const msg = e instanceof Error ? e.message : String(e);
+    // 403 (CONSENT_REQUIRED) não é transitório: sem consentimento válido
+    // na API, reconectar em loop só faria spam. Mostra o erro e para.
+    if (/403|CONSENT_REQUIRED/.test(msg)) {
+      erro('O consentimento de captura não foi confirmado na API. Aceite a captura de áudio no painel da extensão e tente novamente.');
+      setConnectionState('erro');
+      return;
+    }
+    erro(`Não foi possível obter token de sessão: ${msg}`);
     setConnectionState('erro');
     agendarReconexao();
   }
@@ -117,7 +133,8 @@ function abrirWebSocket(url: string): void {
       // abaixo descartaria a sugestão antes de chegar ao sidepanel.
       // Repassa só os campos conhecidos do evento, no mesmo formato que
       // o console web consome ({type:'answer', id, text, latency_ms,
-      // speaker}).
+      // speaker}). Etapa 4: repassa também as fontes da resposta
+      // (`sources`), a cobertura e o nível de cautela.
       if (dado?.type === 'answer') {
         broadcast({
           type: 'answer',
@@ -127,6 +144,10 @@ function abrirWebSocket(url: string): void {
           ...(typeof dado.speaker === 'number' ? { speaker: dado.speaker } : {}),
           ...(typeof dado.lang === 'string' ? { lang: dado.lang } : {}),
           ...(typeof dado.at === 'number' ? { at: dado.at } : {}),
+          ...(Array.isArray(dado.sources) ? { sources: dado.sources } : {}),
+          ...(typeof dado.coverage === 'string' ? { coverage: dado.coverage } : {}),
+          ...(typeof dado.verified === 'boolean' ? { verified: dado.verified } : {}),
+          ...(typeof dado.caution === 'string' ? { caution: dado.caution } : {}),
         });
         return;
       }

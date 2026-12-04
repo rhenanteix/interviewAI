@@ -16,9 +16,14 @@ it('assist answer cites the context when it covers the question',async()=>{
 });
 it('assist answer says explicitly when the context does not cover the question',async()=>{
  const x=await processTurn('What is your experience with Rust?','pt-BR','Trabalho com Node.js há 5 anos.',new MockLlm(),'assist');
- // Pergunta em inglês -> resposta em inglês, dizendo que o contexto não cobre.
- expect(x.answer).toContain('does not cover this question');
+ // Pergunta em inglês -> resposta em inglês, dizendo que a informação
+ // não está no perfil — sem inventar. Etapa 4: strict é o padrão.
+ expect(x.answer).toContain("I don't have that information in my profile");
  expect(x.answer).not.toContain('Rust');
+ expect(x.coverage).toBe('none');
+ expect(x.verified).toBe(false);
+ expect(x.sources).toEqual([]);
+ expect(x.caution).toBe('strict');
 });
 it('groundedQuotes returns nothing without overlap',()=>{
  expect(groundedQuotes('Rust','Trabalho com Node.js.')).toEqual([]);
