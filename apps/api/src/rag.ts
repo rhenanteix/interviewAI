@@ -132,6 +132,44 @@ export function retrieveRelevant<T extends RetrievableChunk>(
 }
 
 /**
+ * Fontes dos chunks que fundamentam uma resposta: os chunks mais
+ * relevantes para a pergunta, com documento, índice, score e método —
+ * a proveniência que o evento `answer` devolve em `sources` (Etapa 4
+ * do piloto; antes era `sources: []` fixo). A citação é a primeira
+ * frase do chunk com sobreposição de palavras com a pergunta.
+ */
+export interface ChunkSource {
+  documentId?: string;
+  name?: string;
+  chunkIndex?: number;
+  quote: string;
+  score: number;
+  method: 'vector' | 'keyword';
+}
+
+export function chunkSources<T extends RetrievableChunk & { documentId?: string; name?: string; chunkIndex?: number }>(
+  query: string,
+  chunks: T[],
+  limit = 2,
+  queryEmbedding?: number[] | null,
+): ChunkSource[] {
+  const top = retrieveRelevant(query, chunks, limit, queryEmbedding);
+  const queryWords = words(query);
+  return top.map(({ documentId, name, chunk, chunkIndex, score, method }) => {
+    const sentences = chunk
+      .split(/(?<=[.!?\n])\s+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const best =
+      sentences
+        .map((s) => ({ s, score: words(s).filter((w) => queryWords.includes(w)).length }))
+        .filter((x) => x.score > 0)
+        .sort((a, b) => b.score - a.score)[0]?.s ?? sentences[0] ?? chunk.slice(0, 200);
+    return { documentId, name, chunkIndex, quote: `“${best}”`, score, method };
+  });
+}
+
+/**
  * Gera um embedding por chunk, na mesma ordem. Sem provider configurado
  * (sem EMBEDDINGS_API_URL) devolve null para cada chunk sem chamar rede —
  * o chamador persiste NULL e o retrieve segue em modo keyword. Com

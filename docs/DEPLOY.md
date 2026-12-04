@@ -156,6 +156,10 @@ curl -s http://localhost/api/v1/capabilities
   ser reais. `GET /api/v1/capabilities` mostra o estado efetivo.
 - **Stripe**: com `STRIPE_SECRET_KEY` (e `PUBLIC_URL` com o domínio),
   o checkout passa a ser real. Sem a chave, a cobrança fica em mock.
+  Os limites de plano (sessões, minutos de áudio, documentos) valem
+  também em modo demo: sem saldo, a API responde `402
+  PLAN_LIMIT_EXCEEDED` antes de criar a sessão ou emitir o ticket de
+  áudio — o modo demo não é uso ilimitado.
 - **Whisper local**: suba o whisper.cpp à parte (o Compose de dev tem o
   serviço com `profile: local`) e aponte `WHISPER_URL` para ele.
 
@@ -225,9 +229,19 @@ o Compose não agenda backup sozinho.
   subiu com `node` puro respondendo `/health` e `/ready` 200.
 - Validado: sintaxe YAML do `docker-compose.prod.yml` e do
   `.github/workflows/ci.yml`; `npm run typecheck` e `npm run build`.
+- Validado (piloto EN→PT-BR, em modo demo e com providers mockados):
+  consentimento obrigatório verificado na API (403 sem aceite, 1008 na
+  conexão, encerramento na revogação), métricas por turno (`session_metrics`,
+  sem conteúdo sensível), níveis de cautela da sugestão e limites de plano
+  aplicados nas rotas (402) com registro de minutos medidos — 219 testes
+  automatizados passando (`npm test`). O roteiro manual está em
+  `docs/PILOT_CHECKLIST.md`.
 - **Não validado aqui**: o `docker build` das imagens (Docker indisponível
   nesta máquina). O CI tem o job `docker-build` (só build, sem push) que
   valida as imagens a cada push na `main`.
 - **Não validado**: deploy real num VPS, TLS e o fluxo com chaves de
   provedor — o guia cobre o caminho, mas a primeira execução num servidor
-  real ainda precisa ser acompanhada.
+  real ainda precisa ser acompanhada. Em particular: áudio real de ponta a
+  ponta com Deepgram/Anthropic, extensão num Chrome real e a latência de
+  STT por turno no `/v1/audio-stream` (o Deepgram não expõe o instante
+  por utterance) continuam pendentes no checklist do piloto.

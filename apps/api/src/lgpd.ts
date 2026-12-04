@@ -109,6 +109,35 @@ export async function activeConsent(userId: string, scope = 'audio_capture'): Pr
   return items.find((c) => c.scope === scope && c.granted && !c.revokedAt);
 }
 
+// Piloto EN→PT-BR (Etapa 2) — gate de consentimento: a versão da política
+// aceita precisa ser a atual ou mais recente. Aceitar uma versão mais
+// recente vale (o usuário aceitou termos pelo menos tão atuais quanto os
+// vigentes); aceitar uma versão antiga não vale — é preciso aceitar de
+// novo a política atual.
+export function isPolicyVersionCurrent(version: string, current = CURRENT_POLICY_VERSION): boolean {
+  const parse = (v: string): number[] => v.split('.').map((p) => Number.parseInt(p, 10) || 0);
+  const a = parse(version);
+  const b = parse(current);
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const d = (a[i] ?? 0) - (b[i] ?? 0);
+    if (d !== 0) return d > 0;
+  }
+  return true;
+}
+
+/**
+ * Consentimento de captura válido: existe um registro do escopo, ativo
+ * (granted e sem revokedAt), com a versão da política atual ou mais
+ * recente. É o gate usado antes de criar sessão de streaming, emitir
+ * ticket de áudio e aceitar conexões WS — sem ele, nada captura.
+ */
+export async function hasValidAudioConsent(userId: string, scope = 'audio_capture'): Promise<boolean> {
+  const items = await listConsentRecords(userId);
+  return items.some(
+    (c) => c.scope === scope && c.granted && !c.revokedAt && isPolicyVersionCurrent(String(c.policyVersion ?? '')),
+  );
+}
+
 export async function createConsentRecord(
   userId: string,
   input: { scope?: string; policyVersion?: string },

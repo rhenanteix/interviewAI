@@ -6,8 +6,31 @@ import type {LlmProvider} from './pipeline.js';
 import {AnthropicProvider} from './provider.js';
 import {ProviderError} from './provider-errors.js';
 import {createLiveTurns} from './live-turns.js';
+import type {LiveTurnMetrics} from './live-turns.js';
+import {parseCaution,type CautionLevel} from './pipeline.js';
+// Etapa 3 do piloto — métricas por turno/sessão (só latências, contagens
+// e códigos; nunca texto/transcrição/áudio). Aqui a latência de STT por
+// turno não é medida (o Deepgram não expõe o instante por utterance);
+// tradução/resposta, reconexões e áudio perdido são registrados.
+import {SessionMetrics,type TurnLatencies} from './session-metrics.js';
+// Piloto EN→PT-BR (Etapa 2) — gate de consentimento: sem aceite válido de
+// captura de áudio (lgpd.ts) não se emite ticket nem se aceita conexão WS.
+import {hasValidAudioConsent} from './lgpd.js';
+// Etapa 5 do piloto — limites de plano: minutos de áudio/mês validados
+// antes de emitir o ticket e re-verificados na aceitação da conexão; os
+// minutos medidos (bytes recebidos) são registrados no fechamento.
+import {checkPlanLimit,planLimitExceededBody,recordAudioMinutes} from './billing.js';
 
-type Options={provider?:LlmProvider;connect?:(url:string,options:WebSocket.ClientOptions)=>WebSocket};
+type Options={
+ provider?:LlmProvider;
+ connect?:(url:string,options:WebSocket.ClientOptions)=>WebSocket;
+ // Gate de consentimento (Etapa 2 do piloto): injetável para testes;
+ // por padrão usa o registro real da API.
+ checkAudioConsent?:(userId:string)=>Promise<boolean>;
+ // Intervalo da re-verificação de consentimento em sessões ativas
+ // (revogação no meio da sessão encerra com CONSENT_REVOKED). Padrão 10 s.
+ consentRecheckMs?:number;
+};
 const sourceLanguages=new Set(['multi','pt-BR','en','es','zh-CN']);
 const targetLanguages=new Set(['pt-BR','en','es','zh-CN']);
 const missingProvider: LlmProvider={
@@ -56,6 +79,22 @@ export function registerAudioStream(app:FastifyInstance,options:Options={}){
    userId=payload.sub;
   }catch{return reply.code(401).send({error:'LOGIN_REQUIRED'});}
   if(!process.env.JWT_SECRET||process.env.JWT_SECRET.length<32)return reply.code(503).send({error:'JWT_SECRET_REQUIRED'});
+  // Gate de consentimento (Etapa 2 do piloto): sem aceite válido da
+  // política atual de captura de áudio, nenhum ticket é emitido — e
+  // nenhuma captura começa. O aceite é registrado em
+  // POST /api/v1/consent/audio e listado em GET /api/v1/consent.
+  const checkConsent=options.checkAudioConsent??hasValidAudioConsent;
+  if(!(await checkConsent(userId)))return reply.code(403).send({
+   error:'CONSENT_REQUIRED',
+   message:'Para capturar áudio, aceite a política atual de captura de áudio (POST /api/v1/consent/audio).',
+  });
+  // Etapa 5 — limite de minutos de áudio do plano, antes de emitir o
+  // ticket: sem saldo de minutos (free: 30 min/mês), 402
+  // PLAN_LIMIT_EXCEEDED. Vem depois do consentimento (403) e antes da
+  // checagem de DEEPGRAM_API_KEY (503): sem saldo, nem o modo demo é
+  // oferecido como alternativa — o bloqueio é do plano, não do provedor.
+  const audioCheck=await checkPlanLimit(userId,'audioMinutes');
+  if(!audioCheck.allowed)return reply.code(402).send(planLimitExceededBody(audioCheck));
   if(!process.env.DEEPGRAM_API_KEY)return reply.code(503).send({
    error:'DEEPGRAM_NOT_CONFIGURED',
    message:'DEEPGRAM_API_KEY não configurada no servidor. O modo demo continua disponível em /v1/stream.',
@@ -69,7 +108,7 @@ export function registerAudioStream(app:FastifyInstance,options:Options={}){
   tickets.set(ticket,{expires:Date.now()+30000,userId,language});
   return {ticket,expires_in:30,translation:!!process.env.ANTHROPIC_API_KEY};
  });
- app.get('/v1/audio-stream',{websocket:true},(client,req)=>{
+ app.get('/v1/audio-stream',{websocket:true},async(client,req)=>{
   const ticket=(req.query as {ticket?:string}).ticket;
   const entry=ticket?tickets.get(ticket):undefined;
   if(!ticket||!entry||entry.expires<Date.now()){client.close(1008,'Invalid ticket');return;}
@@ -81,6 +120,9 @@ export function registerAudioStream(app:FastifyInstance,options:Options={}){
   const connect=options.connect||((url,opts)=>new WebSocket(url,opts));
   let upstream:WebSocket;
   let stopping=false,failed=false,configured=false,totalBytes=0,lastAck=0,lastAudio=Date.now();
+  // Etapa 5 — os minutos de áudio são registrados uma única vez, no
+  // fechamento da sessão. Medidos dos bytes recebidos.
+  let audioUsageRecorded=false;
   let targetLang='pt-BR',context='',mode:'assist'|'translate'='assist';
   // Estado da reconexão (ver comentário no topo do arquivo).
   let reconnectAttempts=0;
@@ -92,12 +134,40 @@ export function registerAudioStream(app:FastifyInstance,options:Options={}){
   let attemptOpened=false;
   let reconnectBuffer:Buffer[]=[];
   let reconnectBufferedBytes=0;
+  // Re-verificação de consentimento (Etapa 2) e KeepAlive: criados após
+  // a verificação inicial, junto com connectUpstream() (ver abaixo).
+  let consentTimer:ReturnType<typeof setInterval>|undefined;
+  let keepAlive:ReturnType<typeof setInterval>|undefined;
   const send=(event:unknown)=>{if(client.readyState===WebSocket.OPEN)client.send(JSON.stringify(event));};
-  const turns=createLiveTurns(llm,send);
+  // Etapa 3 — métricas da sessão. Latências de tradução/resposta chegam
+  // por turno via live-turns; o turno só fecha na resposta (assist) ou
+  // na primeira tradução (translate, sem resposta). Sem texto.
+  const sessionMetrics=new SessionMetrics(!process.env.ANTHROPIC_API_KEY);
+  const pendingTurns=new Map<number,TurnLatencies>();
+  const recordedTurns=new Set<number>();
+  const sendSessionMetrics=()=>{send({type:'session_metrics',metrics:sessionMetrics.toReport(),at:Date.now()});};
+  // Etapa 4 — nível de cautela da sessão (padrão strict); o `configure`
+  // do cliente pode ajustar — o objeto é lido a cada resposta, então a
+  // mutação abaixo vale para os turnos seguintes.
+  const liveTurnsOptions:{onMetrics:(m:LiveTurnMetrics)=>void;caution?:CautionLevel}={onMetrics:(m)=>{
+    const pending=pendingTurns.get(m.turnId)??{};
+    if(m.translationLatencyMs!==undefined)pending.translationLatencyMs=m.translationLatencyMs;
+    if(m.answerLatencyMs!==undefined)pending.answerLatencyMs=m.answerLatencyMs;
+    pendingTurns.set(m.turnId,pending);
+    // Em modo translate não há resposta: o turno fecha na tradução.
+    // Em assist, fecha na resposta (que chega depois da tradução).
+    if(recordedTurns.has(m.turnId))return;
+    if(mode==='translate'&&m.translationLatencyMs!==undefined){recordedTurns.add(m.turnId);sessionMetrics.recordTurn(pending);pendingTurns.delete(m.turnId);}
+    else if(m.answerLatencyMs!==undefined){recordedTurns.add(m.turnId);sessionMetrics.recordTurn(pending);pendingTurns.delete(m.turnId);}
+  }};
+  const turns=createLiveTurns(llm,send,liveTurnsOptions);
   const fail=(code:string,message:string)=>{
    if(failed)return;
    failed=true;clearTimeout(stopTimer);clearTimeout(reconnectTimer);
+   if(consentTimer)clearInterval(consentTimer);
+   sessionMetrics.recordFailure(code,'upstream');
    send({type:'error',code,message,fatal:true});
+   sendSessionMetrics();
    client.close(1011,code);
   };
   const scheduleReconnect=(code:string,message:string)=>{
@@ -107,6 +177,7 @@ export function registerAudioStream(app:FastifyInstance,options:Options={}){
    reconnectAttempts++;
    reconnectPending=true;
    clearTimeout(stopTimer);
+   sessionMetrics.recordReconnect(reconnectAttempts);
    send({type:'reconnecting',attempt:reconnectAttempts,retry_in_ms:delay,at:Date.now()});
    reconnectTimer=setTimeout(()=>{reconnectPending=false;connectUpstream();},delay);
   };
@@ -193,6 +264,7 @@ export function registerAudioStream(app:FastifyInstance,options:Options={}){
      turns.accept('',true,true,targetLang,context,mode);
      await turns.drain();
      clearInterval(keepAlive);
+     sendSessionMetrics();
      send({type:'audio_closed',code});
      if(client.readyState===WebSocket.OPEN)client.close(1000,'Session complete');
      return;
@@ -201,7 +273,12 @@ export function registerAudioStream(app:FastifyInstance,options:Options={}){
     scheduleReconnect('STT_DISCONNECTED','A transcrição foi desconectada. Inicie uma nova sessão.');
    });
   };
-  connectUpstream();
+  // Os listeners do cliente são registrados ANTES da verificação de
+  // consentimento (abaixo): o cliente envia `configure` no onopen, e sem
+  // o listener a mensagem se perderia durante o await. O upstream só é
+  // conectado depois da verificação — até lá, `upstream` é undefined e
+  // o áudio binário é descartado (o cliente só envia áudio após
+  // `audio_ready` + `configured`, que ainda não foram emitidos).
   client.on('message',(raw,isBinary)=>{
    if(isBinary){
     if(stopping||failed)return;
@@ -210,14 +287,20 @@ export function registerAudioStream(app:FastifyInstance,options:Options={}){
      fail('AUDIO_QUOTA_EXCEEDED','O limite de áudio da sessão foi atingido ou o formato é inválido. Inicie outra sessão.');return;
     }
     if(!configured){fail('AUDIO_NOT_READY','O áudio chegou antes de a conexão estar pronta. Reinicie a captura.');return;}
+    if(!upstream)return;
     if(upstream.readyState===WebSocket.OPEN){
      if(upstream.bufferedAmount>256000){fail('AUDIO_BACKPRESSURE','A rede está lenta demais para enviar áudio ao vivo. Verifique sua conexão e reinicie.');return;}
      totalBytes+=buffer.length;lastAudio=Date.now();
+     sessionMetrics.recordFrame(buffer.length);
      upstream.send(buffer,{binary:true});
     }else if(reconnectPending||upstream.readyState===WebSocket.CONNECTING){
      // Upstream reconectando: bufferiza (com limite) em vez de derrubar a sessão.
      if(reconnectBufferedBytes+buffer.length<=RECONNECT_BUFFER_MAX_BYTES){
       reconnectBuffer.push(buffer);reconnectBufferedBytes+=buffer.length;
+     }else{
+      // Etapa 3: o áudio descartado por buffer cheio é registrado como
+      // perda (bytes), nunca descartado em silêncio.
+      sessionMetrics.recordAudioLost(buffer.length,'reconnect-buffer-full');
      }
      totalBytes+=buffer.length;lastAudio=Date.now();
     }else{
@@ -230,29 +313,66 @@ export function registerAudioStream(app:FastifyInstance,options:Options={}){
    }
    try{
     const data=JSON.parse(raw.toString());
+    // Etapa 3: o cliente pede o relatório da sessão até aqui.
+    if(data.type==='metrics'){sendSessionMetrics();return;}
     if(data.type==='configure'&&!configured){
      targetLang=targetLanguages.has(data.target_lang)?data.target_lang:'pt-BR';
      context=String(data.context||'').slice(0,12000);
      mode=data.mode==='translate'?'translate':'assist';
+     // Etapa 4 — cautela da sessão (padrão strict quando ausente).
+     liveTurnsOptions.caution=parseCaution(data.caution);
      configured=true;send({type:'configured'});
     }
     if(data.type==='stop'&&!stopping){
      stopping=true;
      clearTimeout(stopTimer);clearTimeout(reconnectTimer);reconnectPending=false;
-     if(upstream.readyState===WebSocket.OPEN){
+     if(upstream&&upstream.readyState===WebSocket.OPEN){
       upstream.send(JSON.stringify({type:'CloseStream'}));
       closeTimer=setTimeout(()=>upstream.close(),3000);
-     }else upstream.terminate();
+     }else if(upstream)upstream.terminate();
     }
    }catch{fail('INVALID_MESSAGE','A configuração da captura é inválida. Reinicie a sessão.');}
   });
-  const keepAlive=setInterval(()=>{
+
+  // Gate de consentimento na aceitação da conexão (Etapa 2 do piloto):
+  // o aceite pode ter sido revogado nos até 30 s entre a emissão do
+  // ticket (POST /v1/audio-ticket, que já verifica) e a conexão. Sem
+  // consentimento válido a conexão é recusada (1008) antes de qualquer
+  // captura — o upstream Deepgram nem é conectado.
+  const checkConsent=options.checkAudioConsent??hasValidAudioConsent;
+  if(!(await checkConsent(entry.userId))){client.close(1008,'Consent required');return;}
+  // Etapa 5 — limite de minutos de áudio re-verificado na aceitação da
+  // conexão (o ticket vive até 30 s; o saldo pode ter acabado no
+  // intervalo). Sem saldo, a conexão é recusada (1008) antes de qualquer
+  // captura — o upstream Deepgram nem é conectado.
+  const acceptAudioCheck=await checkPlanLimit(entry.userId,'audioMinutes');
+  if(!acceptAudioCheck.allowed){client.close(1008,'Plan limit exceeded');return;}
+  if(client.readyState===WebSocket.CLOSED||client.readyState===WebSocket.CLOSING)return;
+  connectUpstream();
+  keepAlive=setInterval(()=>{
    if(upstream.readyState===WebSocket.OPEN&&Date.now()-lastAudio>3000&&!stopping)upstream.send(JSON.stringify({type:'KeepAlive'}));
   },3000);
+  // Re-verificação periódica: revogação no meio da sessão encerra com
+  // erro fatal CONSENT_REVOKED, em vez de seguir capturando.
+  consentTimer=setInterval(()=>{
+   if(stopping||failed)return;
+   void checkConsent(entry.userId).then((ok)=>{
+    if(ok||stopping||failed)return;
+    fail('CONSENT_REVOKED','O consentimento de captura de áudio foi revogado. A sessão foi encerrada.');
+   });
+  },options.consentRecheckMs??10_000);
+  if(typeof consentTimer.unref==='function')consentTimer.unref();
   client.on('close',()=>{
-   clearTimeout(stopTimer);clearTimeout(closeTimer);clearInterval(keepAlive);clearTimeout(reconnectTimer);turns.close();
-   if(upstream.readyState===WebSocket.OPEN)upstream.close();
-   else if(upstream.readyState===WebSocket.CONNECTING)upstream.terminate();
+   clearTimeout(stopTimer);clearTimeout(closeTimer);if(keepAlive)clearInterval(keepAlive);clearTimeout(reconnectTimer);if(consentTimer)clearInterval(consentTimer);turns.close();
+   // Etapa 5 — registra os minutos de áudio medidos (0 bytes = nada
+   // registrado). Falha de registro não derruba o fechamento.
+   if(!audioUsageRecorded){
+    audioUsageRecorded=true;
+    void recordAudioMinutes(entry.userId,totalBytes).catch((err)=>
+     app.log.warn({err},'falha ao registrar minutos de áudio da sessão'));
+   }
+   if(upstream&&upstream.readyState===WebSocket.OPEN)upstream.close();
+   else if(upstream&&upstream.readyState===WebSocket.CONNECTING)upstream.terminate();
   });
  });
 }

@@ -325,6 +325,44 @@ export async function getEffectivePlan(userId: string): Promise<PlanId> {
   return effectivePlan(await findSubscription(userId));
 }
 
+/** Corpo da resposta 402 PLAN_LIMIT_EXCEEDED — o mesmo formato em todas
+ * as rotas que aplicam limites (sessões, áudio, documentos), para o
+ * cliente tratar o bloqueio de um só jeito. */
+export function planLimitExceededBody(check: LimitCheck): Record<string, unknown> {
+  return {
+    error: 'PLAN_LIMIT_EXCEEDED',
+    code: 'PLAN_LIMIT_EXCEEDED',
+    plan: check.plan,
+    kind: check.kind,
+    limit: check.limit,
+    used: check.used,
+    message: `Limite do plano ${check.plan} excedido para ${check.kind} (${check.used}/${check.limit}). Faça upgrade para continuar.`,
+  };
+}
+
+/** Áudio PCM16 mono 16 kHz: 32 000 bytes por segundo, 1 920 000 por minuto. */
+export const AUDIO_BYTES_PER_MINUTE = 32_000 * 60;
+
+/** Minutos de áudio medidos a partir dos bytes de fato recebidos
+ * (PCM16/16 kHz mono). Minuto iniciado conta como minuto consumido;
+ * 0 bytes = 0 minutos. Nada é inventado: só o áudio que chegou é contado. */
+export function audioMinutesFromBytes(totalBytes: number): number {
+  if (!Number.isFinite(totalBytes) || totalBytes <= 0) return 0;
+  return Math.ceil(totalBytes / AUDIO_BYTES_PER_MINUTE);
+}
+
+/** Registra os minutos de áudio de uma sessão encerrada, medidos dos
+ * bytes recebidos. Devolve os minutos registrados (0 quando não houve
+ * áudio — nesse caso nada é escrito). É o produtor que faltava ao
+ * contador audioMinutes: chamado no fechamento de /v1/stream e de
+ * /v1/audio-stream. */
+export async function recordAudioMinutes(userId: string, totalBytes: number): Promise<number> {
+  const minutes = audioMinutesFromBytes(totalBytes);
+  if (minutes <= 0) return 0;
+  await recordUsage(userId, 'audioMinutes', minutes);
+  return minutes;
+}
+
 export interface UsageSummary {
   period: string;
   plan: PlanId;
@@ -333,11 +371,16 @@ export interface UsageSummary {
   remaining: Record<UsageKind, number>;
 }
 
-export async function getUsageSummary(userId: string): Promise<UsageSummary> {
+/** Resumo de uso do mês. `platformStore` (opcional) é o Store que a
+ * plataforma já mantém aberto: passá-lo evita criar um JsonStore novo
+ * que relê o arquivo do disco — a divergência entre as duas leituras
+ * foi a hipótese da falha do teste de documentos no CI (ver AUDIT.md).
+ * Sem ele, usa getPlatformStore() como antes. */
+export async function getUsageSummary(userId: string, platformStore?: Store): Promise<UsageSummary> {
   const plan = await getEffectivePlan(userId);
   const limits = PLANS[plan].limits;
   const period = currentPeriod();
-  const store = await getPlatformStore();
+  const store = platformStore ?? (await getPlatformStore());
   const sessions = await store.listSessions(userId);
   const used: Record<UsageKind, number> = {
     sessions: sessions.filter((s) => typeof s.startedAt === 'string' && s.startedAt.startsWith(period)).length,
@@ -364,9 +407,15 @@ export interface LimitCheck {
 }
 
 /** Enforcement de limites: devolve allowed=false quando o uso atual +
- * amount ultrapassa o limite do plano efetivo. */
-export async function checkPlanLimit(userId: string, kind: UsageKind, amount = 1): Promise<LimitCheck> {
-  const summary = await getUsageSummary(userId);
+ * amount ultrapassa o limite do plano efetivo. `platformStore` (opcional)
+ * é repassado a getUsageSummary (ver o comentário lá). */
+export async function checkPlanLimit(
+  userId: string,
+  kind: UsageKind,
+  amount = 1,
+  platformStore?: Store,
+): Promise<LimitCheck> {
+  const summary = await getUsageSummary(userId, platformStore);
   const limit = summary.limits[LIMIT_KEY[kind]];
   const used = summary.used[kind];
   return {
@@ -608,15 +657,7 @@ export async function registerBilling(app: FastifyInstance): Promise<void> {
     const userId = actor(req as never).id;
     const check = await checkPlanLimit(userId, b.kind, b.amount);
     if (!check.allowed) {
-      return reply.code(402).send({
-        error: 'PLAN_LIMIT_EXCEEDED',
-        code: 'PLAN_LIMIT_EXCEEDED',
-        plan: check.plan,
-        kind: check.kind,
-        limit: check.limit,
-        used: check.used,
-        message: `Limite do plano ${check.plan} excedido para ${check.kind} (${check.used}/${check.limit}). Faça upgrade para continuar.`,
-      });
+      return reply.code(402).send(planLimitExceededBody(check));
     }
     if (b.record && b.kind === 'audioMinutes') {
       const used = await recordUsage(userId, b.kind, b.amount);
