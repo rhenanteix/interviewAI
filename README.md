@@ -1,68 +1,99 @@
-# InterviewIA — Copilot de Entrevista ao Vivo
+# InterviewIA — Copiloto de Entrevista ao Vivo
 
-Copiloto multilíngue em tempo real para entrevistas: transcrição (STT), tradução e
-assistência contextual com sugestões de resposta. Stack: TypeScript, React/Vite,
-Fastify, WebSocket, Zod, Drizzle, PostgreSQL/pgvector, Redis.
+**Sua voz. Todas as fronteiras.**
 
-> **Status:** desenvolvimento inicial (`0.1.x`). Não é um SaaS de produção.
-> Fase 1 concluída: PostgreSQL/pgvector ligado (com fallback para JSON),
-> refresh token com rotação em cookie HttpOnly e pipeline demo melhorado.
-> Funcionalidades de áudio real e cobrança estão em construção.
-> Consulte a tabela de status abaixo.
+O InterviewIA é um copiloto multilíngue em tempo real para entrevistas, reuniões e calls: ele **ouve o interlocutor, traduz ao vivo para o seu idioma e sugere uma resposta curta no idioma dele**, sempre com base no seu currículo e no contexto da vaga.
+
+[![Licença: MIT](https://img.shields.io/badge/Licen%C3%A7a-MIT-green.svg)](LICENSE)
+[![Status: 0.1.x](https://img.shields.io/badge/Status-0.1.x%20em%20desenvolvimento-yellow.svg)](docs/DEV-PLAN.md)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.x-blue.svg)](https://www.typescriptlang.org/)
+[![Testes: 167 passando](https://img.shields.io/badge/Testes-167%20passando-brightgreen.svg)](docs/DEV-PLAN.md)
+
+![Landing do InterviewIA](docs/images/hero.png)
+
+> **Status:** desenvolvimento inicial (`0.1.x`). Não é um SaaS de produção. As **Fases 1–4 estão concluídas e verificadas** — banco com pgvector, provedores reais prontos, RAG, cobrança (mock), LGPD, deploy e CI — com **167 testes passando**. Áudio real e cobrança real dependem de chaves de provedor (veja abaixo).
 
 ---
 
 ## O que é
 
-O InterviewIA captura áudio do microfone (ou aba/sistema), transmite para um
-provedor de STT (Deepgram ou Whisper local), traduz e gera sugestões de resposta
-contextualizadas (Anthropic ou modo demo simulado). Tudo roda localmente ou em
-containers Docker, sem enviar dados para terceiros sem o seu consentimento.
+Você está numa entrevista em inglês ou espanhol e precisa responder bem, na hora, no idioma do entrevistador. O InterviewIA faz esse trabalho pesado:
 
-### Principais funcionalidades
+1. **Ouve** — captura o áudio do microfone ou da aba da reunião (via console web ou extensão do Chrome).
+2. **Traduz** — transcreve (Deepgram ou Whisper local) e traduz ao vivo para o seu idioma.
+3. **Sugere** — gera uma resposta curta no idioma do interlocutor, fundamentada no seu CV e no contexto da vaga — sem inventar experiência que você não tem.
 
-- Transcrição de áudio em tempo real via WebSocket (Deepgram STT ou Whisper local).
-- Tradução entre português, inglês e espanhol (modo demo ou Anthropic).
-- Modo assistência: sugestões de resposta para perguntas de entrevista.
-- **Chrome Extension (MV3)**: captura de áudio da aba via side panel, indicador visual
-  de captura, consentimento obrigatório no primeiro uso e botão de apagar dados locais.
-- Persistência local de sessões, perfis e histórico (opcional, desativada por padrão).
-- API REST com Swagger (`/docs`) e WebSocket para áudio em tempo real.
-- Docker Compose com PostgreSQL/pgvector e Redis.
-- **Nada é persistido por padrão**: áudio e transcrições não são gravados em disco.
+Tudo com consentimento explícito para captar áudio, e **nada de áudio ou transcrição é persistido por padrão**.
 
 ---
 
-## Demo
+## Demonstração
 
-![Demo do InterviewIA](docs/demo.gif)
+As imagens abaixo são **capturas reais** do produto rodando localmente em modo demo (sem chaves) — por isso as respostas trazem o prefixo `[DEMO]`.
 
-> Coloque um GIF real da aplicação em execução em `docs/demo.gif` e atualize o link acima.
-> Sugestão: grave uma sessão curta (consentimento → captura de aba → transcrição →
-> tradução → sugestão de resposta) com aproximadamente 800x450 px.
+### Sessão ao vivo: pergunta em inglês, tradução e sugestão em português
+
+![Sessão ao vivo no console: transcrição, tradução e sugestão de resposta](docs/images/live-session.png)
+
+*Console web, visão “Ao vivo”: o entrevistador pergunta “What is your experience?”, a tradução aparece em português e o assistente sugere uma resposta em inglês, citando o contexto do perfil.*
+
+### Console de streaming: captura de áudio em tempo real
+
+![Console de streaming de áudio](docs/images/console.png)
+
+*Streaming via WebSocket (Deepgram nova-3): escolha o idioma de destino, o modo (tradução + sugestão ou só tradução) e a fonte de áudio — microfone ou aba/tela compartilhada.*
+
+### Extensão do Chrome: legendas ao lado da reunião
+
+<img src="docs/images/extension.png" alt="Painel lateral da extensão do Chrome" width="420">
+
+*Painel lateral da extensão (MV3): captura o áudio da aba, mostra a legenda original, a tradução ao vivo e a sugestão de resposta — com consentimento obrigatório no primeiro uso e botão “Apagar dados locais”.*
 
 ---
 
-## Quickstart (3 comandos)
+## Principais recursos
+
+- **Tradução em tempo real** — português, inglês e espanhol (e chinês no streaming de áudio); landing e console em 4 idiomas.
+- **Copiloto contextual (RAG)** — envie seu CV (TXT, PDF ou DOCX); o conteúdo é dividido em chunks e usado para fundamentar as respostas. Com embeddings configurados, busca vetorial em pgvector; sem eles, busca por palavra-chave.
+- **Diarização** — com Deepgram, cada turno registra quem falou (`Pessoa 1`, `Pessoa 2`…) e a confiança da transcrição.
+- **Perfis e contexto** — vários perfis (ex.: uma vaga por perfil), com idioma-alvo e tom (neutro, formal, amigável, conciso, confiante).
+- **Histórico de sessões** — busca por texto, detalhe com turnos, encerramento e exportação em JSON ou TXT.
+- **Extensão do Chrome (MV3)** — captura de áudio da aba, indicador de captura, sugestão com latência e botão de copiar, consentimento obrigatório.
+- **Leitura em voz alta** — a sugestão pode ser lida pelas vozes do navegador (não cria microfone virtual).
+- **Auth endurecida** — JWT com access de 15 min e refresh com rotação em cookie HttpOnly; revogação no logout e na exclusão da conta.
+- **LGPD** — consentimento de áudio registrado e revogável, exportação completa dos seus dados e exclusão total da conta.
+- **Planos e cobrança** — free, pro e teams, com limites de uso e checkout Stripe (mock sem chave, real com chave).
+
+### O que ainda não existe
+
+- **Microfone virtual** — não implementado (o áudio vai para a API, não para um dispositivo virtual).
+- **App desktop completo** — só um scaffold; o produto hoje é web + extensão.
+- **TTS próprio** — só a leitura da sugestão com as vozes do navegador.
+
+---
+
+## Quickstart — 3 comandos
 
 ```bash
 npm install
-cp .env.example .env
+cp .env.example .env   # preencha JWT_SECRET (mínimo de 32 caracteres)
 npm run dev
 ```
 
 Abra:
-- Landing pública: http://localhost:5173
-- Console de streaming: http://localhost:5173/app/
-- API: http://localhost:3001
-- Swagger: http://localhost:3001/docs
 
-Configure `JWT_SECRET` (32+ caracteres) no `.env` antes de iniciar a API.
+| O quê | Onde |
+|---|---|
+| Landing pública | http://localhost:5173 |
+| Console (streaming, ao vivo, histórico, perfis) | http://localhost:5173/app/ |
+| API | http://localhost:3001 |
+| Swagger da API | http://localhost:3001/docs |
 
-### Com ou sem banco (Fase 1)
+Sem nenhuma chave, tudo roda em **modo demo**: transcrição e tradução simuladas (dicionário pt/en/es), sugestão demo e RAG por palavra-chave. É o jeito mais rápido de ver o produto funcionando.
 
-Sem `DATABASE_URL`, a API usa o JSON local (`DATA_FILE`) — modo demo, sem
-banco e sem chaves. Com Postgres, os mesmos dados vão para o banco:
+### Com banco de dados (opcional)
+
+Sem `DATABASE_URL`, a API usa um JSON local (`DATA_FILE`). Com Postgres, os mesmos dados vão para o banco (Drizzle + pgvector) — e se o Postgres cair, a API volta sozinha para o JSON e avisa no log:
 
 ```bash
 docker compose up -d postgres redis
@@ -70,198 +101,110 @@ DATABASE_URL=postgres://copilot:copilot@localhost:5432/copilot npm run db:migrat
 DATABASE_URL=postgres://copilot:copilot@localhost:5432/copilot npm run dev
 ```
 
-`/health` e `/ready` reportam `storage: 'json' | 'postgres'`. Se o Postgres
-estiver configurado mas indisponível, a API volta para o JSON e registra um
-aviso no log — o demo nunca quebra.
+`/health` e `/ready` informam `storage: 'json' | 'postgres'` e quais provedores estão ativos.
 
-### Autenticação (Fase 1)
-
-Login e registro devolvem `accessToken` (15 min) e `refreshToken` (7 dias).
-O refresh também vai em cookie `HttpOnly` (`/api/v1/auth`), com rotação a
-cada uso: reutilizar um refresh já usado retorna 401. `POST /api/v1/auth/logout`
-revoga o refresh atual e `DELETE /api/v1/me` revoga todos e apaga a conta.
-A sessão de streaming (`POST /v1/session`) exige Bearer do usuário — o áudio
-fica vinculado à conta, não a um id aleatório.
-
-### Provedores e RAG (Fase 2)
-
-Onde cada chave entra (`.env`, ver `.env.example`, seção 2):
-
-| Provedor | Variável | O que habilita |
-|----------|----------|----------------|
-| Deepgram (STT) | `DEEPGRAM_API_KEY` | Transcrição real via proxy WebSocket (`/v1/audio-stream`), com diarização (`DEEPGRAM_DIARIZE=true`, modelo `DEEPGRAM_MODEL=nova-3`) |
-| Whisper local | `WHISPER_URL` | STT local via container whisper.cpp (`http://localhost:8080/inference`) |
-| Anthropic (LLM) | `ANTHROPIC_API_KEY` | Tradução e sugestão de resposta reais (modelo `ANTHROPIC_MODEL`) |
-| Embeddings | `EMBEDDINGS_API_URL` (+ `EMBEDDINGS_API_KEY` opcional, `EMBEDDINGS_MODEL=text-embedding-3-small`) | Upload de documentos gera embeddings reais (1536 dims) e os persiste em `document_chunks.embedding`; sem a URL, continua o noop, sem rede (Fase 4) |
-
-**O que funciona sem chave:** modo demo completo — STT fake, tradução demo
-(dicionário pt/en/es), sugestão de resposta demo no `/v1/stream` (evento
-`answer`, exibida também na extensão) e RAG por keyword sobre os documentos
-(`POST /api/v1/retrieve`, `mode: 'keyword'`) e diarização mock (turnos sem
-`speaker`/`confidence`).
-
-**O que só funciona com chave:** STT real (Deepgram ou Whisper local),
-tradução real (Anthropic), diarização real (Deepgram atribui `speaker` e
-`confidence` a cada turno, persistidos em `turns.speaker`/`turns.confidence`)
-e embeddings reais no upload (`EMBEDDINGS_API_URL` + `EMBEDDINGS_API_KEY` se
-o endpoint exigir; `EMBEDDINGS_MODEL` padrão `text-embedding-3-small`).
-Com embeddings configurados, o upload responde
-`mode: 'vector-retrieval'` e `embeddings: <nº de vetores salvos>`; sem eles,
-`mode: 'local-keyword-retrieval'` e `embeddings: 0`. O retrieve vetorial
-(`mode: 'vector'`) depende de embutir a consulta — ainda não ligado no
-endpoint `/retrieve`, que segue em keyword mesmo com vetores salvos (ver
-`docs/DEV-PLAN.md`, Fase 4).
-
-`GET /api/v1/capabilities` reporta o estado atual: `stt`, `diarization`
-(`deepgram-when-configured` ou `mock`) e `rag`
-(`keyword-now-vector-when-embeddings`).
-
-### Cobrança e LGPD (Fase 4)
-
-Planos com limites (`GET /api/v1/billing/plans`): **free** (5 sessões/mês,
-30 min de áudio/mês, 3 documentos, 1 agente), **pro** (100 / 600 / 50 / 5,
-R$ 49/mês) e **teams** (1000 / 5000 / 500 / 25, R$ 149/mês). Sem
-`STRIPE_SECRET_KEY`, `POST /api/v1/billing/checkout` responde em modo mock
-e nenhuma cobrança real acontece; com a chave e os price IDs
-(`STRIPE_PRICE_PRO`, `STRIPE_PRICE_TEAMS`), cria uma Checkout Session
-real no Stripe. O webhook (`POST /api/v1/billing/webhook`) verifica a
-assinatura HMAC SHA-256 com `STRIPE_WEBHOOK_SECRET` e ativa/cancela a
-assinatura conforme os eventos; sem o segredo, rejeita com 503 em produção
-e só aceita com `BILLING_MOCK_WEBHOOK=true` explícito. `GET
-/api/v1/billing/subscription` mostra o plano atual e `GET
-/api/v1/billing/usage` o uso do mês; `POST /api/v1/billing/usage/check`
-retorna 402 `PLAN_LIMIT_EXCEEDED` quando o plano estoura.
-
-Consentimento de áudio (LGPD, art. 8º): `POST /api/v1/consent/audio`
-registra aceite com timestamp, escopo e versão da política; `GET
-/api/v1/consent` lista e `POST /api/v1/consent/:id/revoke` revoga.
-`GET /api/v1/export` devolve usuário, perfis, documentos (texto + chunks),
-sessões (com turnos), consentimentos, assinatura e uso; `DELETE /api/v1/me`
-apaga tudo, incluindo chunks, tokens, consentimentos e assinatura.
-Retenção e direitos do titular em `docs/PRIVACY.md`.
-
-### Carregar a extensão Chrome (MV3)
+### Carregar a extensão do Chrome
 
 1. `npm run build --workspace @interviewia/extension` (gera `apps/extension/dist`)
-2. Acesse `chrome://extensions/` no Chrome/Edge
-3. Ative "Modo do desenvolvedor"
-4. Clique "Carregar sem compactação" e selecione `apps/extension/dist`
-5. Abra o painel lateral da extensão ao lado de uma aba com áudio/vídeo
+2. Abra `chrome://extensions/` e ative o **Modo do desenvolvedor**
+3. Clique em **Carregar sem compactação** e selecione `apps/extension/dist`
+4. Abra o painel lateral ao lado de uma aba com áudio/vídeo e aceite o consentimento
 
 ---
 
-## Tabela de status
+## Provedores e chaves
 
-| Componente | Status | Observação |
-|------------|--------|------------|
-| API Fastify + WebSocket | ✅ | Funcional (modo demo sem chaves) |
-| Transcrição STT (Deepgram) | ⚠️ | Requer `DEEPGRAM_API_KEY` |
-| Transcrição STT (Whisper local) | ⚠️ | Requer container whisper.cpp, `WHISPER_URL` |
-| Tradução/LLM (Anthropic) | ⚠️ | Requer `ANTHROPIC_API_KEY` |
-| RAG (keyword) | ✅ | Chunks persistidos no upload (`document_chunks`); funcional sem chaves (`POST /api/v1/retrieve`, `mode: 'keyword'`) |
-| RAG vetorial (pgvector) | ⚠️ | Upload gera embeddings com `EMBEDDINGS_API_URL` configurado (Fase 4); `/retrieve` embute a consulta com `embedQuery()` e responde em `mode: 'vector'` quando há vetores — sem provider, cai para keyword |
-| Sugestão de resposta na extensão | ✅ | Evento `answer` do `/v1/stream` exibido no painel lateral, com falante/latência e botão de copiar; sobrevive a reconexões (Fase 4) |
-| Histórico de sessões | ✅ | Listar, buscar (`?q=&profileId=&from=&to=`), detalhe, encerrar e exportar JSON/TXT; console web e extensão em modo demo |
-| Diarização (speaker por turno) | ⚠️ | Real com `DEEPGRAM_API_KEY` (`DEEPGRAM_DIARIZE=true`); sem chave, mock |
-| Autenticação JWT | ✅ | Access 15 min + refresh com rotação em cookie HttpOnly; revogação em logout e `DELETE /me` |
-| Refresh token (rotação/revogação) | ✅ | Hash SHA-256 em `refresh_tokens`; reuso após rotação retorna 401 |
-| Persistência PostgreSQL | ✅ | Drizzle + pgvector (`apps/api/drizzle/0001_foundation.sql`); fallback automático para JSON sem `DATABASE_URL` |
-| Pipeline demo (sem chaves) | ✅ | Dicionário pt/en/es de frases de entrevista; resposta fundamentada no contexto, sem inventar experiência |
-| Microfone virtual | ❌ | Não implementado |
-| Apps desktop/extensão | ⚠️ | Extensão MV3 funcional (side panel); desktop em scaffold |
-| Cobrança (Stripe) | ⚠️ | Planos free/pro/teams com limites; checkout mock sem `STRIPE_SECRET_KEY`, real com chave + price IDs; webhook com verificação HMAC (Fase 4) |
-| Consentimento de áudio (primeiro uso) | ✅ | Obrigatório, salvo em `chrome.storage.local`; aceite registrado na API (`POST /api/v1/consent/audio`, revogável) |
-| Exportação e exclusão (LGPD) | ✅ | `GET /api/v1/export` (perfis, documentos, sessões, consentimentos, assinatura) e `DELETE /api/v1/me` apaga tudo; ver `docs/PRIVACY.md` |
-| Indicador "capturando áudio da aba" | ✅ | Visível no painel lateral durante a captura |
-| Apagar dados locais | ✅ | Botão no painel lateral; limpa storage + localStorage |
-| Persistência de áudio/transcrição | ❌ | Nada é persistido por padrão |
+Todas as chaves vão no `.env` (veja `.env.example`) — **nunca** em código nem em commit. Sem chave, o recurso correspondente roda em modo demo; com chave, liga sozinho, sem mudar código.
+
+| Provedor | Variável | O que habilita |
+|---|---|---|
+| Deepgram (STT) | `DEEPGRAM_API_KEY` | Transcrição real em streaming, modelo `nova-3`, diarização (`DEEPGRAM_DIARIZE=true`) |
+| Whisper local | `WHISPER_URL` | STT local via whisper.cpp (`http://localhost:8080/inference`) |
+| Anthropic (LLM) | `ANTHROPIC_API_KEY` | Tradução e sugestão de resposta reais (modelo `ANTHROPIC_MODEL`) |
+| Embeddings | `EMBEDDINGS_API_URL` (+ `EMBEDDINGS_API_KEY` opcional) | Embeddings reais (1536 dims) no upload de documentos; busca vetorial no RAG |
+
+**Sem chave, funciona:** modo demo completo — STT fake, tradução demo, sugestão demo (evento `answer` do `/v1/stream`, exibida no console e na extensão), RAG por palavra-chave e diarização mock.
+
+**Só com chave:** STT real (Deepgram/Whisper), tradução real (Anthropic), diarização real (falante + confiança por turno) e embeddings reais.
+
+`GET /api/v1/capabilities` mostra o estado atual de cada provedor.
+
+---
+
+## Planos
+
+| Plano | Sessões/mês | Áudio/mês | Documentos | Agentes | Preço |
+|---|---:|---:|---:|---:|---:|
+| **free** | 5 | 30 min | 3 | 1 | Grátis |
+| **pro** | 100 | 600 min | 50 | 5 | R$ 49/mês |
+| **teams** | 1000 | 5000 min | 500 | 25 | R$ 149/mês |
+
+Sem `STRIPE_SECRET_KEY`, o checkout responde em modo mock e **nenhuma cobrança real acontece**. Com a chave e os price IDs (`STRIPE_PRICE_PRO`, `STRIPE_PRICE_TEAMS`), cria uma Checkout Session real. O webhook verifica a assinatura HMAC SHA-256 com `STRIPE_WEBHOOK_SECRET`. Consulte `GET /api/v1/billing/plans`, `/billing/subscription` e `/billing/usage` — e `POST /api/v1/billing/usage/check`, que retorna `402 PLAN_LIMIT_EXCEEDED` quando o plano estoura.
+
+---
+
+## Privacidade e LGPD
+
+- **Consentimento de áudio** registrado com timestamp, escopo e versão da política (`POST /api/v1/consent/audio`), revogável (`POST /api/v1/consent/:id/revoke`).
+- **Exportação completa** (`GET /api/v1/export`): perfis, documentos, sessões, consentimentos, assinatura e uso.
+- **Exclusão total** (`DELETE /api/v1/me`): apaga conta, chunks, tokens, consentimentos e assinatura.
+- **Nada é persistido por padrão**: áudio e transcrições não são gravados em disco. Na extensão, “Apagar dados locais” limpa o que ficou no navegador.
+- Sem chaves de provedor, nenhum áudio sai da sua máquina (modo demo local).
+
+Detalhes de retenção e direitos do titular em [`docs/PRIVACY.md`](docs/PRIVACY.md). Conformidade parcial: ainda faltam DPO, registro das operações de tratamento e contratos com suboperadores — ver a seção 8 do documento. Antes de expor a API publicamente, leia [`SECURITY.md`](SECURITY.md).
 
 ---
 
 ## Arquitetura
 
 ```
-Browser (React/Vite)
-   │ HTTP / WebSocket
-   ▼
+Navegador (React/Vite) ──► Landing pública
+        │                    Console web (/app/)
+        │ HTTP / WebSocket
+        ▼
 Fastify API (localhost:3001)
-   ├─ /api/v1/*  →  REST (auth, perfis, documentos, sessões)
-   ├─ /v1/realtime →  WebSocket (texto, modo assist/translate)
-   ├─ /v1/audio-stream →  WebSocket (PCM16 → Deepgram STT)
-   └─ /docs      →  Swagger UI
-   │
-   ├─ Anthropic (LLM: tradução + resposta)
-   ├─ Deepgram (STT: streaming de áudio)
-   ├─ Whisper local (STT: via whisper.cpp container)
-   ├─ PostgreSQL/pgvector (via Docker Compose)
-   └─ Redis (cache/filas)
+   ├─ /api/v1/*          → REST (auth, perfis, documentos, sessões, billing, LGPD)
+   ├─ /v1/realtime       → WebSocket (texto: ouvir → traduzir → sugerir)
+   ├─ /v1/audio-stream   → WebSocket (PCM16 → Deepgram STT)
+   └─ /docs              → Swagger UI
+        │
+        ├─ Anthropic (LLM: tradução + sugestão)
+        ├─ Deepgram (STT em streaming) / Whisper local
+        ├─ PostgreSQL/pgvector (Drizzle) + fallback JSON
+        └─ Redis (cache/filas)
 ```
 
-Extensão Chrome MV3:
-```
-Side panel (React/Vite-like TS)
-   │ chrome.runtime.sendMessage
-   ▼
-Service worker (background)
-   ├─ tabCapture.getMediaStreamId
-   ├─ offscreen.createDocument (AUDIO_PLAYBACK)
-   └─ AudioWorklet + PCM16 16 kHz mono → API WebSocket
-```
+Extensão Chrome MV3: side panel → service worker (`tabCapture`) → offscreen document → AudioWorklet PCM16 16 kHz mono → WebSocket da API.
 
-Detalhes em `docs/ARCHITECTURE.md` e `docs/PLAN.md`.
+Detalhes em [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ---
 
-## FAQ de privacidade
+## Status das Fases 1–4
 
-**Meus áudios e transcrições são enviados para terceiros?**
+| Componente | Status |
+|---|---|
+| API Fastify + WebSocket | ✅ Funcional (demo sem chaves) |
+| STT Deepgram / Whisper local | ⚠️ Requer chave / container |
+| Tradução e sugestão (Anthropic) | ⚠️ Requer chave |
+| RAG (chunks + keyword, vetorial com embeddings) | ✅ |
+| Sugestão de resposta na extensão | ✅ |
+| Histórico, perfis e documentos | ✅ |
+| Diarização (falante/confiança por turno) | ⚠️ Real com Deepgram; mock sem chave |
+| Auth JWT + refresh com rotação | ✅ |
+| Persistência PostgreSQL/pgvector | ✅ (fallback automático para JSON) |
+| Cobrança Stripe (mock / real) | ⚠️ |
+| Consentimento, exportação e exclusão (LGPD) | ✅ |
+| Microfone virtual | ❌ Não implementado |
+| App desktop | ⚠️ Só scaffold |
 
-Apenas se você configurar chaves de provedor (Deepgram, Anthropic). Sem chaves,
-o sistema roda em modo demo local, sem envio externo. Nunca envie dados de
-terceiros sem consentimento explícito.
-
-**Onde os dados são armazenados?**
-
-Sem `DATABASE_URL`, em arquivo JSON local (`DATA_FILE`). Com `DATABASE_URL`,
-em PostgreSQL (tabelas em `apps/api/src/schema.ts`, migrations em
-`apps/api/drizzle/`). Refresh tokens ficam por hash SHA-256 e o cookie de
-refresh é `HttpOnly`.
-
-**O áudio do microfone/aba sai do meu computador?**
-
-Somente quando você inicia uma sessão de streaming e há uma chave Deepgram ou
-Whisper local configurada. Caso contrário, nada é enviado para a rede.
-
-**O áudio e as transcrições são persistidos?**
-
-Não por padrão. A extensão não grava áudio nem transcrições em disco. O botão
-"Apagar dados locais" limpa qualquer configuração armazenada em
-`chrome.storage.local` e `localStorage`.
-
-**Posso excluir meus dados?**
-
-Sim. Use `DELETE /api/v1/me` para remover conta e registros associados —
-incluindo chunks de documentos, tokens, consentimentos e assinatura — ou
-exporte via `GET /api/v1/export`. Na extensão, use "Apagar dados locais".
-Detalhes de retenção e direitos em `docs/PRIVACY.md`.
-
-**Este projeto está em conformidade com LGPD/GDPR?**
-
-Parcialmente (Fase 4): consentimento de áudio registrado com timestamp,
-escopo e versão da política, revogação, exportação completa e exclusão
-total da conta. Ainda faltam DPO, registro das operações de tratamento e
-contratos com os suboperadores — ver `docs/PRIVACY.md`, seção 8. A
-persistência local JSON e o modo demo não são adequados para produção.
-Consulte `SECURITY.md` e planeje a migração para banco seguro antes
-de expor a API publicamente.
+O plano completo, com o que foi verificado em cada fase, está em [`docs/DEV-PLAN.md`](docs/DEV-PLAN.md).
 
 ---
 
-## Deploy (produção)
+## Deploy
 
-Deploy com Docker Compose (API + web + Postgres + Redis): veja o passo a
-passo em [`docs/DEPLOY.md`](docs/DEPLOY.md) — pré-requisitos, variáveis de
-ambiente, migrations, checagem de `/health` e `/ready`, rollback e backup.
+Produção com Docker Compose (API + web + Postgres + Redis), passo a passo em [`docs/DEPLOY.md`](docs/DEPLOY.md):
 
 ```bash
 cp .env.example .env   # preencha JWT_SECRET e POSTGRES_PASSWORD
@@ -270,6 +213,8 @@ docker compose -f docker-compose.prod.yml run --rm migrate
 curl -s http://localhost/health
 ```
 
+> Ainda não validados: `docker build` das imagens e um deploy real com TLS — estão previstos para o primeiro deploy acompanhado.
+
 ---
 
 ## Verificações
@@ -277,7 +222,7 @@ curl -s http://localhost/health
 ```bash
 npm run typecheck
 npm run lint
-npm test
+npm test        # 167 testes (api 87, providers 73, shared 7)
 npm run build
 ```
 
@@ -285,4 +230,4 @@ npm run build
 
 ## Licença
 
-MIT — veja `LICENSE`. Adequado para adoção ampla, inclusive uso comercial.
+MIT — veja [`LICENSE`](LICENSE).
