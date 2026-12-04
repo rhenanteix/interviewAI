@@ -1,6 +1,8 @@
+import './sidepanel.css';
 import { captureStart, captureStop } from '@interviewia/shared';
 
 const CONSENT_KEY = 'interviewia_consent_v1';
+const LAST_ANSWER_KEY = 'interviewia_last_answer_v1';
 
 const btnConsentAccept = document.querySelector<HTMLButtonElement>('#btnConsentAccept')!;
 const consentModal = document.getElementById('consentModal')!;
@@ -19,10 +21,65 @@ const latStt = document.querySelector<HTMLElement>('#latStt')!;
 const latTrans = document.querySelector<HTMLElement>('#latTrans')!;
 const latTotal = document.querySelector<HTMLElement>('#latTotal')!;
 const capturingIndicator = document.getElementById('capturingIndicator')!;
+const demoBadge = document.getElementById('demoBadge')!;
+const errorBox = document.getElementById('errorBox')!;
+const reconnectChip = document.getElementById('reconnectChip')!;
+const speakerNow = document.getElementById('speakerNow')!;
+const suggestionEl = document.getElementById('suggestion')!;
+const suggestionMetaEl = document.getElementById('suggestionMeta')!;
+const btnCopySuggestion = document.querySelector<HTMLButtonElement>('#btnCopySuggestion')!;
 
 let ativo = false;
 let nivelAtual = 0;
 let parcialTimeout: ReturnType<typeof setTimeout> | null = null;
+let ultimoFalante: number | null = null;
+
+// Última sugestão de resposta (evento 'answer' do /v1/stream). Fica em
+// memória e em chrome.storage.local para sobreviver à reconexão do
+// WebSocket e à reabertura do painel — reconectar nunca a apaga. Só o
+// botão "Apagar dados locais" ou uma nova sugestão a substituem.
+type Sugestao = { text: string; speaker?: number; latency_ms?: number; id?: number; lang?: string };
+let ultimaSugestao: Sugestao | null = null;
+
+function mostrarSugestao(sugestao: Sugestao): void {
+  ultimaSugestao = sugestao;
+  suggestionEl.textContent = sugestao.text;
+  suggestionEl.classList.add('has-answer');
+  const partes: string[] = [];
+  if (typeof sugestao.speaker === 'number') partes.push(`Pergunta de Pessoa ${sugestao.speaker + 1}`);
+  if (typeof sugestao.latency_ms === 'number') partes.push(`${sugestao.latency_ms} ms`);
+  if (sugestao.lang) partes.push(sugestao.lang);
+  suggestionMetaEl.textContent = partes.join(' · ');
+  suggestionMetaEl.classList.toggle('escondido', partes.length === 0);
+  btnCopySuggestion.classList.remove('escondido');
+}
+
+function limparSugestao(): void {
+  ultimaSugestao = null;
+  suggestionEl.textContent = 'Aguardando a primeira pergunta… A sugestão de resposta do servidor aparece aqui quando a captura estiver ativa.';
+  suggestionEl.classList.remove('has-answer');
+  suggestionMetaEl.textContent = '';
+  suggestionMetaEl.classList.add('escondido');
+  btnCopySuggestion.classList.add('escondido');
+}
+
+async function salvarSugestao(sugestao: Sugestao): Promise<void> {
+  try {
+    await chrome.storage.local.set({ [LAST_ANSWER_KEY]: sugestao });
+  } catch {
+    // Sem persistência, a sugestão continua visível nesta sessão.
+  }
+}
+
+async function restaurarSugestao(): Promise<void> {
+  try {
+    const itens = await chrome.storage.local.get([LAST_ANSWER_KEY]);
+    const salva = itens[LAST_ANSWER_KEY] as Sugestao | undefined;
+    if (salva && typeof salva.text === 'string' && salva.text) mostrarSugestao(salva);
+  } catch {
+    // Sem sugestão salva: fica o placeholder.
+  }
+}
 
 function api(mensagem: unknown): Promise<unknown> {
   return chrome.runtime.sendMessage(mensagem);
@@ -51,9 +108,43 @@ function atualizarNivel(nivel: number): void {
   levelValue.textContent = `${Math.min(pct, 100)}%`;
 }
 
+// Mensagens de erro claras: traduz códigos do servidor para algo acionável
+// e explica o modo demo em vez de mostrar só o código.
+function mensagemAmigavel(mensagem: string): string {
+  if (/DEEPGRAM_NOT_CONFIGURED/i.test(mensagem)) {
+    return 'Sem chave Deepgram configurada no servidor: a transcrição está em modo demo (simulada). Configure DEEPGRAM_API_KEY no backend para transcrição real.';
+  }
+  if (/LLM_NOT_CONFIGURED|ANTHROPIC/i.test(mensagem)) {
+    return 'Sem chave Anthropic configurada no servidor: as respostas estão em modo demo (simuladas). Configure ANTHROPIC_API_KEY no backend para respostas reais.';
+  }
+  if (/LOGIN_REQUIRED|401/.test(mensagem)) {
+    return 'Sua sessão expirou. Entre novamente no console web e tente de novo.';
+  }
+  if (/Falha ao (criar sessão|obter token)|Failed to fetch|NetworkError|ECONNREFUSED/i.test(mensagem)) {
+    return 'Não foi possível falar com a API. Verifique se o backend está rodando (padrão: http://localhost:3001) e se a URL está certa nas opções da extensão.';
+  }
+  return mensagem;
+}
+
+function mostrarErro(mensagem: string): void {
+  errorBox.textContent = mensagemAmigavel(mensagem);
+  errorBox.classList.remove('escondido');
+}
+
+function limparErro(): void {
+  errorBox.textContent = '';
+  errorBox.classList.add('escondido');
+}
+
+function mostrarReconectando(mostrar: boolean): void {
+  reconnectChip.classList.toggle('escondido', !mostrar);
+}
+
 function setConnectionState(state: string): void {
   connectionEl.className = 'chip ' + state;
   connectionEl.textContent = state.charAt(0).toUpperCase() + state.slice(1);
+  // Estado de reconexão visível enquanto a captura está ativa.
+  mostrarReconectando(ativo && (state === 'conectando' || state === 'erro'));
   switch (state) {
     case 'conectando': status('Conectando à API...'); break;
     case 'ouvindo': status('Ouvindo áudio da aba...'); break;
@@ -73,6 +164,22 @@ function mostrarCapturando(mostrar: boolean): void {
   capturingIndicator.classList.toggle('escondido', !mostrar);
 }
 
+// Falante (diarização): o servidor pode enviar `speaker` (índice, 0-based)
+// ou `speakers` (lista). Quando vier, mostra "Pessoa 1/2" e prefixa as linhas.
+function rotuloFalante(mensagem: unknown): string | null {
+  const m = mensagem as { speaker?: unknown; speakers?: unknown };
+  const indice = typeof m.speaker === 'number' ? m.speaker : Array.isArray(m.speakers) && typeof m.speakers[0] === 'number' ? m.speakers[0] : null;
+  if (indice === null) return null;
+  ultimoFalante = indice;
+  return `Pessoa ${indice + 1}`;
+}
+
+function atualizarFalanteAtual(rotulo: string | null): void {
+  if (!rotulo) return;
+  speakerNow.textContent = `Falante atual: ${rotulo}`;
+  speakerNow.classList.remove('escondido');
+}
+
 async function consentimentoDado(): Promise<boolean> {
   const itens = await chrome.storage.local.get([CONSENT_KEY]);
   return itens[CONSENT_KEY] === true;
@@ -83,9 +190,29 @@ async function gravarConsentimento(): Promise<void> {
 }
 
 function limparDadosLocais(): void {
-  chrome.storage.local.remove(['apiUrl', 'sourceLang', 'targetLang', CONSENT_KEY]).catch(() => {});
+  chrome.storage.local.remove(['apiUrl', 'sourceLang', 'targetLang', CONSENT_KEY, LAST_ANSWER_KEY]).catch(() => {});
   localStorage.clear();
+  limparErro();
+  limparSugestao();
   status('Dados locais apagados.');
+}
+
+async function verificarModoDemo(): Promise<void> {
+  try {
+    const itens = await chrome.storage.local.get(['apiUrl']);
+    const apiUrl = String(itens.apiUrl ?? 'http://localhost:3001');
+    const res = await fetch(`${apiUrl}/health`, { signal: AbortSignal.timeout(5000) });
+    if (!res.ok) return;
+    const data = (await res.json()) as { mode?: string };
+    if (data.mode === 'demo') {
+      demoBadge.classList.remove('escondido');
+    } else {
+      demoBadge.classList.add('escondido');
+    }
+  } catch {
+    // API fora do ar: o erro aparece ao tentar iniciar a captura.
+    demoBadge.classList.add('escondido');
+  }
 }
 
 btnConsentAccept.addEventListener('click', async () => {
@@ -103,10 +230,11 @@ btnStart.addEventListener('click', async () => {
     app.style.display = 'none';
     return;
   }
+  limparErro();
   const abas = await chrome.tabs.query({ active: true, currentWindow: true });
   const tabId = abas[0]?.id;
   if (tabId === undefined) {
-    status('Nenhuma aba ativa.');
+    mostrarErro('Nenhuma aba ativa.');
     return;
   }
   await api({ type: 'capture.start', tabId });
@@ -114,6 +242,7 @@ btnStart.addEventListener('click', async () => {
   botoes();
   mostrarCapturando(true);
   status('Iniciando captura...');
+  void verificarModoDemo();
 });
 
 btnStop.addEventListener('click', async () => {
@@ -131,15 +260,42 @@ btnStop.addEventListener('click', async () => {
   if (parcialTimeout) clearTimeout(parcialTimeout);
   partialEl.textContent = '';
   partialEl.style.display = 'none';
+  limparErro();
+  ultimoFalante = null;
+  speakerNow.classList.add('escondido');
+  // A sugestão de resposta NÃO é apagada ao parar: ela pertence ao último
+  // turno e sobrevive a paradas e reconexões; só "Apagar dados locais"
+  // ou uma nova sugestão a substituem.
 });
 
 btnClear.addEventListener('click', () => {
   limparDadosLocais();
 });
 
+btnCopySuggestion.addEventListener('click', async () => {
+  if (!ultimaSugestao) return;
+  try {
+    await navigator.clipboard.writeText(ultimaSugestao.text);
+    status('Sugestão copiada.');
+  } catch {
+    status('Não foi possível copiar a sugestão.');
+  }
+});
+
 chrome.runtime.onMessage.addListener((mensagem: unknown) => {
   if ((mensagem as { type?: string }).type === 'status') {
     status(String((mensagem as { text?: unknown }).text));
+    return true;
+  }
+  if ((mensagem as { type?: string }).type === 'extension.error') {
+    mostrarErro(String((mensagem as { message?: unknown }).message ?? 'Erro na extensão.'));
+    setConnectionState('erro');
+    return true;
+  }
+  if ((mensagem as { type?: string }).type === 'error') {
+    const m = mensagem as { code?: string; message?: string; text?: string };
+    mostrarErro(m.message || m.code || m.text || 'Erro do servidor.');
+    setConnectionState('erro');
     return true;
   }
   if ((mensagem as { type?: string }).type === 'audio.level') {
@@ -153,7 +309,9 @@ chrome.runtime.onMessage.addListener((mensagem: unknown) => {
   if ((mensagem as { type?: string }).type === 'partial') {
     const m = mensagem as { text?: string; lang?: string };
     if (m.text) {
-      partialEl.textContent = m.text;
+      const rotulo = rotuloFalante(mensagem);
+      atualizarFalanteAtual(rotulo);
+      partialEl.textContent = rotulo ? `${rotulo}: ${m.text}` : m.text;
       partialEl.style.display = 'block';
       if (parcialTimeout) clearTimeout(parcialTimeout);
       parcialTimeout = setTimeout(() => {
@@ -169,7 +327,9 @@ chrome.runtime.onMessage.addListener((mensagem: unknown) => {
       if (parcialTimeout) clearTimeout(parcialTimeout);
       partialEl.textContent = '';
       partialEl.style.display = 'none';
-      adiciona(transEl, m.text);
+      const rotulo = rotuloFalante(mensagem);
+      atualizarFalanteAtual(rotulo);
+      adiciona(transEl, rotulo ? `${rotulo}: ${m.text}` : m.text);
       if (typeof m.sttLatency_ms === 'number') {
         atualizarLatencia(m.sttLatency_ms, null, null);
       }
@@ -179,7 +339,8 @@ chrome.runtime.onMessage.addListener((mensagem: unknown) => {
   if ((mensagem as { type?: string }).type === 'translated') {
     const m = mensagem as { original?: string; translated?: string; sttLatency_ms?: number; translationLatency_ms?: number; totalLatency_ms?: number };
     if (m.translated) {
-      adiciona(tradEl, m.translated);
+      const rotulo = rotuloFalante(mensagem) ?? (ultimoFalante !== null ? `Pessoa ${ultimoFalante + 1}` : null);
+      adiciona(tradEl, rotulo ? `${rotulo}: ${m.translated}` : m.translated);
     }
     if (typeof m.sttLatency_ms === 'number' || typeof m.translationLatency_ms === 'number' || typeof m.totalLatency_ms === 'number') {
       atualizarLatencia(
@@ -187,6 +348,27 @@ chrome.runtime.onMessage.addListener((mensagem: unknown) => {
         m.translationLatency_ms ?? null,
         m.totalLatency_ms ?? null,
       );
+    }
+    return true;
+  }
+  if ((mensagem as { type?: string }).type === 'answer') {
+    // Sugestão de resposta (Fase 4): evento 'answer' do /v1/stream, no
+    // mesmo formato do console web. Exibe na área dedicada; a sugestão
+    // anterior é substituída, nunca apagada por reconexão — o offscreen
+    // reconecta sozinho e este painel não limpa a área nesse caso.
+    const m = mensagem as { text?: string; id?: number; latency_ms?: number; speaker?: number; lang?: string };
+    if (m.text) {
+      const rotulo = rotuloFalante(mensagem);
+      atualizarFalanteAtual(rotulo);
+      const sugestao: Sugestao = {
+        text: m.text,
+        ...(typeof m.speaker === 'number' ? { speaker: m.speaker } : {}),
+        ...(typeof m.latency_ms === 'number' ? { latency_ms: m.latency_ms } : {}),
+        ...(typeof m.id === 'number' ? { id: m.id } : {}),
+        ...(typeof m.lang === 'string' ? { lang: m.lang } : {}),
+      };
+      mostrarSugestao(sugestao);
+      void salvarSugestao(sugestao);
     }
     return true;
   }
@@ -204,4 +386,8 @@ chrome.runtime.onMessage.addListener((mensagem: unknown) => {
     consentModal.style.display = 'flex';
     app.style.display = 'none';
   }
+  // A última sugestão sobrevive à reabertura do painel (e à reconexão):
+  // só "Apagar dados locais" a remove.
+  await restaurarSugestao();
+  void verificarModoDemo();
 })();

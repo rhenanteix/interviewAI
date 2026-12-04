@@ -112,10 +112,36 @@ function abrirWebSocket(url: string): void {
     tempoUltimaAtividade = Date.now();
     try {
       const dado = JSON.parse(evento.data as string);
+      // 'answer' (sugestão de resposta, Fase 4) não está no schema
+      // apiStreamEventOut do shared — sem esta rota direta, o safeParse
+      // abaixo descartaria a sugestão antes de chegar ao sidepanel.
+      // Repassa só os campos conhecidos do evento, no mesmo formato que
+      // o console web consome ({type:'answer', id, text, latency_ms,
+      // speaker}).
+      if (dado?.type === 'answer') {
+        broadcast({
+          type: 'answer',
+          text: typeof dado.text === 'string' ? dado.text : '',
+          ...(typeof dado.id === 'number' ? { id: dado.id } : {}),
+          ...(typeof dado.latency_ms === 'number' ? { latency_ms: dado.latency_ms } : {}),
+          ...(typeof dado.speaker === 'number' ? { speaker: dado.speaker } : {}),
+          ...(typeof dado.lang === 'string' ? { lang: dado.lang } : {}),
+          ...(typeof dado.at === 'number' ? { at: dado.at } : {}),
+        });
+        return;
+      }
       const eventoValidado = apiStreamEventOut.safeParse(dado);
       if (!eventoValidado.success) return;
       const ev = eventoValidado.data;
-      broadcast(ev);
+      // Preserva o falante (diarização) quando o servidor o envia: o schema
+      // validado descarta campos desconhecidos, então repassa `speaker` /
+      // `speakers` do payload bruto para o sidepanel exibir "Pessoa 1/2".
+      const bruto = dado as { speaker?: unknown; speakers?: unknown };
+      const saida =
+        typeof bruto.speaker === 'number' || Array.isArray(bruto.speakers)
+          ? { ...ev, speaker: bruto.speaker, speakers: bruto.speakers }
+          : ev;
+      broadcast(saida);
       if (ev.type === 'audio_ready') {
         setConnectionState('ouvindo');
         status('Pronto para receber áudio.');

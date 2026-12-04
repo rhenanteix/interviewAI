@@ -6,7 +6,9 @@
     "dev": "node --env-file-if-exists=../../.env --watch --import tsx src/index.ts",
     "build": "tsc",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "tsx src/db/migrate.ts"
   },
   "dependencies": {
     "@interviewia/shared": "*",
@@ -36,6 +38,7 @@
     "@types/jsonwebtoken": "^9.0.7",
     "@types/pdf-parse": "^1.1.5",
     "tsx": "^4.19.3",
+    "drizzle-kit": "^0.31.4",
     "typescript": "^5.8.3",
     "vitest": "^3.1.1",
     "@types/ws": "^8.18.1"
