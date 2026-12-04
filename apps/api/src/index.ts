@@ -4,23 +4,43 @@ import cors from '@fastify/cors';
 import websocket from '@fastify/websocket';
 import { randomUUID } from 'node:crypto';
 import jwt from 'jsonwebtoken';
-import {registerPlatform} from './platform.js';
+import { registerPlatform, storageKind } from './platform.js';
+import { registerBilling } from './billing.js';
+import { registerLgpd } from './lgpd.js';
 import {registerAudioStream} from './audio-stream.js';
 import {registerStream} from './stream.js';
 import { input } from '@interviewia/shared';
 import { MockLlm,processTurn } from './pipeline.js';
 import { AnthropicProvider } from './provider.js';
+import { describeProviders } from '@interviewia/providers';
+
+// describeProviders() (provider-factory.ts) descreve os providers efetivos
+// sem expor valores de chaves — só tipos e booleanos.
+type ProvidersSummary = { stt: string; translation: string; diarization: boolean; demo: boolean };
+function describeProvidersSummary(): ProvidersSummary {
+  const d = describeProviders(process.env);
+  return {
+    stt: d.stt.type,
+    translation: d.translation.type,
+    diarization: d.diarization,
+    demo: d.stt.type === 'fake' && d.translation.type === 'demo',
+  };
+}
 
 const envSchema = z.object({
   JWT_SECRET: z.string().min(32, 'JWT_SECRET deve ter pelo menos 32 caracteres'),
   API_PORT: z.string().regex(/^\d+$/).transform(Number).optional().default('3001'),
   CORS_ORIGINS: z.string().optional().default('http://localhost:5173,http://localhost:5174'),
   DATA_FILE: z.string().optional().default('./data/local.json'),
+  DATABASE_URL: z.string().url().optional(),
   DEEPGRAM_API_KEY: z.string().optional(),
   ANTHROPIC_API_KEY: z.string().optional(),
   ANTHROPIC_MODEL: z.string().optional().default('claude-haiku-4-5-20251001'),
   VITE_API_URL: z.string().url().optional(),
   STRIPE_SECRET_KEY: z.string().optional(),
+  STRIPE_WEBHOOK_SECRET: z.string().optional(),
+  STRIPE_PRICE_PRO: z.string().optional(),
+  STRIPE_PRICE_TEAMS: z.string().optional(),
   PUBLIC_URL: z.string().url().optional(),
 });
 
@@ -31,11 +51,15 @@ if (!_env.success) {
 }
 const env = _env.data;
 
-const app=Fastify({logger:true});await app.register(cors,{origin:env.CORS_ORIGINS.split(',')});await app.register(websocket);await registerPlatform(app);registerAudioStream(app);registerStream(app);
+const app=Fastify({logger:true});await app.register(cors,{origin:env.CORS_ORIGINS.split(',')});await app.register(websocket);await registerPlatform(app);await app.register(registerBilling);await app.register(registerLgpd);registerAudioStream(app);registerStream(app);
 const tickets=new Map<string,{expires:number,userId:string}>();const llm=env.ANTHROPIC_API_KEY?new AnthropicProvider():new MockLlm();
 const demo=!env.ANTHROPIC_API_KEY;
-app.get('/health',async()=>({status:'ok',mode:demo?'demo':'anthropic',time:new Date().toISOString()}));
-app.get('/ready',async(_req,reply)=>{const ok=Boolean(env.JWT_SECRET&&env.JWT_SECRET.length>=32);if(!ok)return reply.code(503).send({ready:false,reason:'JWT_SECRET_REQUIRED'});return {ready:true,mode:demo?'demo':'anthropic',deepgram:!!env.DEEPGRAM_API_KEY}});
+app.get('/health', async () => ({ status: 'ok', mode: demo ? 'demo' : 'anthropic', storage: storageKind(), time: new Date().toISOString(), providers: describeProvidersSummary() }));
+app.get('/ready', async (_req, reply) => {
+  const ok = Boolean(env.JWT_SECRET && env.JWT_SECRET.length >= 32);
+  if (!ok) return reply.code(503).send({ ready: false, reason: 'JWT_SECRET_REQUIRED' });
+  return { ready: true, mode: demo ? 'demo' : 'anthropic', storage: storageKind(), deepgram: !!env.DEEPGRAM_API_KEY, providers: describeProvidersSummary() };
+});
 app.post('/v1/ws-ticket',async(request,reply)=>{
  const auth=request.headers.authorization?.match(/^Bearer (.+)$/i)?.[1];
  if(!auth||!env.JWT_SECRET)return reply.code(401).send({error:'AUTH_REQUIRED'});
